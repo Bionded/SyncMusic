@@ -4,6 +4,8 @@
 Mapping: an audiobook item becomes one Track per audio file (`{itemId}:{ino}`, `chapter_index` = ABS track
 order, which is also the order ABS's whole-book `currentTime` runs through); a podcast episode becomes one
 Track (`{itemId}:{episodeId}`). Progress (`/api/me` mediaProgress) is mapped onto `position_s`/`finished`.
+User playlists and book collections are playlists in the snapshot, so a rule can select their books and
+episodes. They are not written back.
 
 Reverse sync writes progress back with `PATCH /api/me/progress/<item>[/<episode>]`: a chapter file's position
 becomes the book's `currentTime` (chapter start offset + position); a merged book (`{itemId}` alone, core/books.py)
@@ -106,6 +108,20 @@ def _cover_state(item: dict[str, Any]) -> str:
 FINISHED_WITHIN_S = 30.0  # a position this close to the end counts as finished
 
 
+def _membership(playlist: dict[str, Any]) -> str:
+    """`id|name|item,item,…` with the items as a set, so a reorder is not a library change."""
+    ids: set[str] = set()
+    for item in playlist.get("items") or []:
+        if not isinstance(item, dict):
+            continue
+        library_item = str(item.get("libraryItemId") or "")
+        if not library_item:
+            continue
+        episode = item.get("episodeId") or None
+        ids.add(f"{library_item}:{episode}" if episode else library_item)
+    return f"{playlist.get('id')}|{playlist.get('name')}|{','.join(sorted(ids))}"
+
+
 class AudiobookshelfLibrary(Library, FeedbackSink):
     rule_fields = BOOK_FIELDS
     sink_name = "audiobookshelf"
@@ -116,7 +132,7 @@ class AudiobookshelfLibrary(Library, FeedbackSink):
     capabilities = LibraryCapabilities(
         kinds={MediaKind.AUDIOBOOK, MediaKind.PODCAST},
         supports_positions=True,
-        supports_playlists=True,  # ABS collections
+        supports_playlists=True,  # ABS collections and user playlists (rule membership)
     )
     # tests inject an httpx.MockTransport here before the first request
     transport: httpx.AsyncBaseTransport | None = None
@@ -228,6 +244,8 @@ class AudiobookshelfLibrary(Library, FeedbackSink):
                 f"{c.get('id')}|{c.get('lastUpdate')}|{len(c.get('books') or [])}"
                 for c in await self._collections(lib)
             )
+            # membership only: a reorder does not change which books or episodes a rule selects
+            parts.extend(sorted(f"playlist:{_membership(p)}" for p in await self._playlists(lib)))
         progress = await self._progress()
         parts.append(str(max((int(p.get("lastUpdate") or 0) for p in progress), default=0)))
         parts.append(str(len(progress)))
@@ -260,6 +278,9 @@ class AudiobookshelfLibrary(Library, FeedbackSink):
             for c in await self._collections(lib):
                 pl = self._collection(c, tracks)
                 playlists[pl.ref.item_id] = pl
+            for p in await self._playlists(lib):
+                pl = self._playlist(p, tracks)
+                playlists[pl.ref.item_id] = pl
         return LibrarySnapshot(
             library_id=self.id, state_token=token, tracks=tracks, playlists=playlists
         )
@@ -285,6 +306,65 @@ class AudiobookshelfLibrary(Library, FeedbackSink):
             ref=ItemRef(library_id=self.id, item_id=f"collection:{c['id']}"),
             name=str(c.get("name") or c["id"]),
             track_refs=[t.ref for t in refs],
+        )
+
+    async def _playlists(self, lib: dict[str, Any]) -> list[dict[str, Any]]:
+        """The user's playlists in this library; a server without them has none.
+
+        ABS 2.37 returns every playlist when `limit` is 0 and one page when it is set, so this pages
+        the same way as items."""
+        out: list[dict[str, Any]] = []
+        seen: set[str] = set()
+        page = 0
+        try:
+            while True:
+                body = await self.get(
+                    f"/api/libraries/{lib['id']}/playlists", limit=self.s.page_size, page=page
+                )
+                rows = [
+                    p
+                    for p in body.get("results") or []
+                    if isinstance(p, dict)
+                    and p.get("id")
+                    and str(p["id"]) not in seen
+                    and (not p.get("libraryId") or p["libraryId"] == lib["id"])
+                ]
+                seen.update(str(p["id"]) for p in rows)
+                out.extend(rows)
+                total = int(body.get("total", len(out)))
+                if not rows or len(out) >= total:
+                    return out
+                page += 1
+        except httpx.HTTPStatusError:
+            return []
+
+    def _playlist(self, p: dict[str, Any], tracks: dict[str, Track]) -> Playlist:
+        """A user playlist as membership: a book is its files in chapter order, an episode is one track."""
+        by_item: dict[str, list[Track]] = {}
+        for track in tracks.values():
+            item_id = track.extra.get("abs_item_id")
+            if item_id:
+                by_item.setdefault(str(item_id), []).append(track)
+        refs: list[ItemRef] = []
+        for item in p.get("items") or []:
+            if not isinstance(item, dict):
+                continue
+            library_item = str(item.get("libraryItemId") or "")
+            episode = item.get("episodeId") or None
+            if episode:
+                track = tracks.get(f"{library_item}:{episode}")
+                if track is not None:
+                    refs.append(track.ref)
+                continue
+            files = sorted(
+                (t for t in by_item.get(library_item, []) if t.kind is MediaKind.AUDIOBOOK),
+                key=lambda t: t.chapter_index or 0,
+            )
+            refs.extend(t.ref for t in files)
+        return Playlist(
+            ref=ItemRef(library_id=self.id, item_id=f"playlist:{p['id']}"),
+            name=str(p.get("name") or p["id"]),
+            track_refs=refs,
         )
 
     def _book(self, item: dict[str, Any], progress: dict[Any, dict[str, Any]]) -> list[Track]:

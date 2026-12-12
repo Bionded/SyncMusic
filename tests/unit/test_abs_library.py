@@ -177,3 +177,78 @@ async def test_series_and_collections():
     assert ids({"is": {"bookseries": "Discworld"}}) == {"b1:b1-1", "b1:b1-2", "b2:b2-1"}
     assert ids({"is": {"bookseries": "Death"}}) == {"b2:b2-1"}
     assert ids({"inPlaylist": {"name": "Літо"}}) == {"b3:b3-1", "b1:b1-1", "b1:b1-2"}
+
+
+async def test_playlists_select_books_and_episodes():
+    """A user playlist is membership for a rule: a book is its files, an episode is that episode.
+    Adding, removing or renaming changes the library; reordering does not. A page size of 1 still
+    returns every playlist."""
+    from datetime import UTC, datetime
+
+    from syncmusic.core.models import Rule
+    from syncmusic.core.rules.evaluator import EvalContext, evaluate_rule
+
+    srv = FakeABS()
+    srv.add_book("b1", "Колір магії", [("1.mp3", 10.0), ("2.mp3", 10.0)])
+    srv.add_book("b2", "Мор", [("1.mp3", 10.0)])
+    srv.add_podcast("p1", "Подкаст", [("e1", "Епізод 1"), ("e2", "Епізод 2")])
+    srv.add_playlist("plb", "Книги", "lb", [{"libraryItemId": "b2"}, {"libraryItemId": "b1"}])
+    srv.add_playlist("plb2", "Ще", "lb", [{"libraryItemId": "b1"}])
+    srv.add_playlist(
+        "plp",
+        "Епізоди",
+        "lp",
+        [
+            {"libraryItemId": "p1", "episodeId": "e2"},
+            {"libraryItemId": "p1", "episodeId": "missing"},
+            {"libraryItemId": "p1", "episodeId": "e1"},
+        ],
+    )
+    books = srv.playlists[0]
+    lib = make(srv, page_size=1)
+    token = await lib.state_token()
+    books["items"] = list(reversed(books["items"]))
+    assert await lib.state_token() == token  # order is not what a rule selects
+    snap = await lib.snapshot()
+    by_name = {p.name: p for p in snap.playlists.values()}
+    # playlist order, and a book's files in chapter order; a missing episode is left out
+    assert [r.item_id for r in by_name["Книги"].track_refs] == ["b1:b1-1", "b1:b1-2", "b2:b2-1"]
+    assert [r.item_id for r in by_name["Ще"].track_refs] == ["b1:b1-1", "b1:b1-2"]
+    assert [r.item_id for r in by_name["Епізоди"].track_refs] == ["p1:e2", "p1:e1"]
+    books["items"] = [{"libraryItemId": "b2"}]
+    assert await lib.state_token() != token
+    token = await lib.state_token()
+    books["name"] = "Зима"
+    assert await lib.state_token() != token
+
+    snap = await lib.snapshot()
+    by_name = {p.name: p for p in snap.playlists.values()}
+    assert [r.item_id for r in by_name["Зима"].track_refs] == ["b2:b2-1"]
+
+    ctx = EvalContext({"abs": snap}, datetime.now(UTC))
+
+    def ids(criteria):
+        return {t.ref.item_id for t in evaluate_rule(Rule(id="r", criteria=criteria), ctx).tracks}
+
+    assert ids({"inPlaylist": {"name": "Зима"}}) == {"b2:b2-1"}
+    assert ids({"inPlaylist": {"name": "Ще"}}) == {"b1:b1-1", "b1:b1-2"}
+    assert ids({"inPlaylist": {"name": "Епізоди"}}) == {"p1:e1", "p1:e2"}
+
+    books_only = make(srv, library_ids=["lb"])
+    names = {p.name for p in (await books_only.snapshot()).playlists.values()}
+    assert names == {"Зима", "Ще"}
+    await lib.close()
+    await books_only.close()
+
+
+async def test_playlist_route_missing_keeps_collections():
+    """A server without the playlists route still syncs, and its collections stay playlists."""
+    srv = FakeABS()
+    srv.add_book("b1", "Воно", [("1.mp3", 10.0)])
+    srv.add_collection("c1", "Літо", ["b1"])
+    srv.hide_playlists = True
+    lib = make(srv)
+    snap = await lib.snapshot()
+    [pl] = snap.playlists.values()
+    assert pl.ref.item_id == "collection:c1" and [r.item_id for r in pl.track_refs] == ["b1:b1-1"]
+    await lib.close()
