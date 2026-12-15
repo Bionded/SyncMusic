@@ -6,6 +6,7 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- Audiobookshelf playlists can be used in a rule to choose which books and episodes to sync. **Don't put these playlists on the device** keeps the playlist file off the player.
 - Device Settings → Basic has **Bring back listening data from this player**: one switch for everything that goes back to your libraries, with separate switches under it for play counts and last played, favourites, ratings, playback positions, finished episodes and books, and playlists (only those the player records). Favourites and finished flags can now be turned off on their own; settings saved before keep their meaning. Compás players get a note that they count a play as soon as a track starts, also a skipped one.
 
 ### Changed

@@ -22,7 +22,9 @@ A **library** is where your media comes from. SyncMusic only reads from librarie
 - **Navidrome** (or another server with the Subsonic API): music, playlists, smart playlists, favourites, ratings.
 - **Jellyfin** (beta): movies and episodes, to the player only - nothing is sent back. For music, add another
   library.
-- **Audiobookshelf**: audiobooks and podcasts, with listening progress.
+- **Audiobookshelf**: audiobooks and podcasts, with listening progress. A playlist or a collection can be
+  used in a rule to choose which books and episodes to sync. **Don't put these playlists on the device**
+  keeps that playlist file off the player.
 - **Folder**: a plain directory of audio files on this machine (or a mounted share).
 
 SyncMusic can look for servers on your local network when you add a library, and has a path browser for

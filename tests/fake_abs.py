@@ -27,6 +27,8 @@ class FakeABS(httpx.AsyncBaseTransport):
             tuple[str, str | None, dict[str, Any]]
         ] = []  # PATCH /api/me/progress calls
         self.collections: list[dict[str, Any]] = []  # book library `lb`
+        self.playlists: list[dict[str, Any]] = []  # user playlists, any book or podcast library
+        self.hide_playlists = False  # the playlists route answers 404, like a server without it
         self.clock = 1_700_000_000_000
         self.ignore_page = False  # misbehaving server: always answers the first page
 
@@ -98,6 +100,20 @@ class FakeABS(httpx.AsyncBaseTransport):
                 "name": name,
                 "libraryId": "lb",
                 "books": books,
+                "lastUpdate": self.clock,
+            }
+        )
+
+    def add_playlist(
+        self, playlist_id: str, name: str, library_id: str, items: list[dict[str, Any]]
+    ) -> None:
+        self.clock += 1000
+        self.playlists.append(
+            {
+                "id": playlist_id,
+                "name": name,
+                "libraryId": library_id,
+                "items": items,
                 "lastUpdate": self.clock,
             }
         )
@@ -208,6 +224,15 @@ class FakeABS(httpx.AsyncBaseTransport):
         if m := re.fullmatch(r"/api/libraries/([^/]+)/collections", path):
             rows = [c for c in self.collections if c["libraryId"] == m.group(1)]
             return httpx.Response(200, json={"results": rows, "total": len(rows)})
+        if m := re.fullmatch(r"/api/libraries/([^/]+)/playlists", path):
+            if self.hide_playlists:
+                return httpx.Response(404, text="Not Found")
+            rows = [p for p in self.playlists if p["libraryId"] == m.group(1)]
+            limit, page = int(q.get("limit", 0)) or len(rows) or 1, int(q.get("page", 0))
+            chunk = rows[page * limit : (page + 1) * limit]
+            return httpx.Response(
+                200, json={"results": chunk, "total": len(rows), "limit": limit, "page": page}
+            )
         if m := re.fullmatch(r"/api/libraries/([^/]+)/items", path):
             rows = [i for i in self.items.values() if i["libraryId"] == m.group(1)]
             if q.get("sort") == "updatedAt":

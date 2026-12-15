@@ -47,7 +47,7 @@ window, and a command line client. It runs on Linux (x86_64 and arm64, e.g. a Ra
 | Library | What it provides | Reverse sync (device → library) |
 |---|---|---|
 | [Navidrome](https://www.navidrome.org/) - other Subsonic servers (Gonic, Airsonic, Ampache, …) speak the same API but are untested | music, playlists (Navidrome has no podcasts; podcasts come only from Subsonic servers that serve them) | **yes**: play counts (scrobbles), ratings, favourites |
-| [Audiobookshelf](https://www.audiobookshelf.org/) | audiobooks, podcasts, collections | **yes**: listening positions (progress, finished) |
+| [Audiobookshelf](https://www.audiobookshelf.org/) | audiobooks, podcasts, collections, playlists | **yes**: listening positions (progress, finished) |
 | Folder - local, on an SMB share or on an FTP server | music, podcasts, audiobooks, video files | no (files only) |
 | [Jellyfin](https://jellyfin.org/) | movies and episodes - **beta** | no: one way, to the player |
 | Plex | - | not available in this version |
