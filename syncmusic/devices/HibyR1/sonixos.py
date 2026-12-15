@@ -63,7 +63,7 @@ from syncmusic.devices.paths import PathLayout, PathRules, clean_folder, path_ke
 from syncmusic.infra.blockdev.format import make_filesystem
 from syncmusic.infra.blockdev.identify import BlockDeviceInfo, find_disk_of, scan_block_devices
 from syncmusic.infra.blockdev.mount import mount as mount_fs
-from syncmusic.infra.blockdev.mount import probe_read
+from syncmusic.infra.blockdev.mount import probe_read, syncfs
 
 log = logging.getLogger(__name__)
 
@@ -82,6 +82,13 @@ FORMATS = frozenset(
 PLAYER_DB_RESET_WARNING = (
     "The player's song database is missing or empty (a firmware update or a reset clears it): this sync builds "
     "it again and puts your favourites and playlists back; no favourite is removed from the library"
+)
+
+
+PLAYER_DB_DAMAGED_WARNING = (
+    "The player's song database on the card is damaged ({cause}): this sync builds it again and puts your "
+    "favourites and playlists back; nothing is read from it and no favourite is removed from the library. "
+    "Eject in SyncMusic and wait until it says the player can be unplugged before you unplug it"
 )
 
 
@@ -804,11 +811,162 @@ def _integrity_ok(db: Path) -> bool:
         return False
 
 
+SQLITE_MAGIC = b"SQLite format 3\0"
+# a library.db holding none of these is another file's data (seen: the player's thumbnail database)
+LIBRARY_TABLES = frozenset(
+    {"MEDIA_TABLE", "FAVOURITES", "PLAY_COUNTS", "PLAYBACK_STATE", "ORGANIZE_STATE"}
+)
+
+
+def _header_size(head: bytes) -> int | None:
+    """The database size its SQLite header promises (page size × page count), None when the header does not
+    carry a valid page count (old writers leave it stale: the version-valid-for number differs)."""
+    page = int.from_bytes(head[16:18], "big")
+    page = 65536 if page == 1 else page
+    pages = int.from_bytes(head[28:32], "big")
+    if pages and head[24:28] == head[92:96]:
+        return page * pages
+    return None
+
+
+def damage_of(db: Path) -> str | None:
+    """Why the player's library.db cannot be trusted, None when it can (or is missing / empty: a reset, not
+    damage). Seen on cards: a file cut short of the size its header promises, a file whose clusters hold another
+    database (the file system's entry points at the wrong data), or a malformed one. Read from a copy."""
+    if not db.is_file():
+        return None
+    try:
+        size = db.stat().st_size
+        if size == 0:
+            return None
+        with open(db, "rb") as f:
+            head = f.read(100)
+    except OSError as e:
+        return f"unreadable: {e}"
+    if len(head) < 100 or not head.startswith(SQLITE_MAGIC):
+        return "it is not a SQLite database"
+    promised = _header_size(head)
+    short = None
+    if promised is not None and promised != size:
+        short = (
+            f"cut short: {size} of {promised} bytes"
+            if size < promised
+            else f"{size} bytes where its header promises {promised}"
+        )
+    with tempfile.TemporaryDirectory(prefix="syncmusic-hiby-") as tmp:
+        copy = Path(tmp) / db.name
+        try:
+            shutil.copyfile(db, copy)
+            con = sqlite3.connect(f"file:{copy}?immutable=1", uri=True)
+            try:
+                tables = {
+                    r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'")
+                }
+                if not tables & LIBRARY_TABLES:
+                    names = ", ".join(sorted(tables)[:5]) or "no tables"
+                    return f"it holds another database ({names})"
+                if short is not None:
+                    return short
+                first = con.execute("PRAGMA integrity_check(1)").fetchone()
+                if first != ("ok",):
+                    return f"malformed: {first[0] if first else 'integrity check failed'}"
+            finally:
+                con.close()
+        except sqlite3.Error as e:
+            return short or f"malformed: {e}"
+        except OSError as e:
+            return f"unreadable: {e}"
+    return None
+
+
+def _drop_cached(f: Path) -> None:
+    """Ask the kernel to forget the file's cached pages, so the next read comes from the card itself."""
+    try:
+        fd = os.open(f, os.O_RDONLY)
+    except OSError:
+        return
+    try:
+        os.posix_fadvise(fd, 0, 0, os.POSIX_FADV_DONTNEED)
+    except (OSError, AttributeError):
+        pass
+    finally:
+        os.close(fd)
+
+
+def verify_on_card(card: Path, staged: Path) -> str | None:
+    """Read a database just put onto the card back from the card (not from the page cache) and check it: the
+    same bytes as the staged one, the size its header promises, and `integrity_check` on the read-back copy.
+    None when it is good, else what is wrong."""
+    _drop_cached(card)
+    want = staged.read_bytes()
+    with tempfile.TemporaryDirectory(prefix="syncmusic-hiby-") as tmp:
+        copy = Path(tmp) / card.name
+        try:
+            shutil.copyfile(card, copy)
+        except OSError as e:
+            return f"it cannot be read back: {e}"
+        got = copy.read_bytes()
+        if len(got) != len(want):
+            return f"the card holds {len(got)} of {len(want)} bytes"
+        promised = _header_size(got[:100])
+        if promised is not None and promised != len(got):
+            return f"its size ({len(got)} bytes) differs from its header ({promised} bytes)"
+        if got != want:
+            return "the card holds other bytes than were written"
+        if not _integrity_ok(copy):
+            return "it fails its integrity check"
+    return None
+
+
+def _put(staged: Path, d: Path, name: str) -> None:
+    """Copy `staged` next to the card's database as `<name>.new`, fsync it and the folder, rename it over the
+    old one, fsync the folder again."""
+    new = d / f"{name}.new"
+    with open(staged, "rb") as src, open(new, "wb") as dst:
+        shutil.copyfileobj(src, dst, 1 << 20)
+        dst.flush()
+        os.fsync(dst.fileno())
+    _fsync_dir(d)
+    os.replace(new, d / name)
+    _fsync_dir(d)
+
+
+# databases SonixOS keeps open while the card is exported (with radio.db and `thumbnails`, which we never write):
+# replacing one by rename frees its directory slot and clusters while the player still writes to them after
+# unplugging, so these are overwritten in place (same entry, same first clusters)
+HELD_OPEN = frozenset({"podcast.db"})
+
+
+def _put_in_place(staged: Path, d: Path, name: str) -> None:
+    """Overwrite the card's database with `staged` in place and fsync it (for HELD_OPEN databases)."""
+    target = d / name
+    if not target.is_file():
+        _put(staged, d, name)
+        return
+    with open(staged, "rb") as src, open(target, "r+b") as dst:
+        shutil.copyfileobj(src, dst, 1 << 20)
+        dst.truncate()
+        dst.flush()
+        os.fsync(dst.fileno())
+    _fsync_dir(d)
+
+
+def _forces_write(d: Path, name: str) -> bool:
+    """An unfinished write next to the card's database (a journal with content, a WAL): it is replaced even when
+    its content looks the same. The empty journal the player leaves after every use (journal_mode=TRUNCATE)
+    is no reason: rewriting library.db because of it rewrote it on every update."""
+    j = d / f"{name}-journal"
+    if j.is_file() and j.stat().st_size > 0:
+        return True
+    return any((d / f"{name}-{x}").exists() for x in ("wal", "shm"))
+
+
 def publish_databases(mount: Path, stage: Path) -> list[str]:
     """Put the staged databases onto the card: one whose content equals the card's (and has no journal there) is
     not written at all; a changed one is checked (integrity_check), copied next to the old one as `<name>.new`,
-    fsynced and renamed over it, then its journal goes. A crash at any point leaves either the old or the new
-    database complete. Returns the names written; raises sqlite3.DatabaseError when a staged database is corrupt
+    fsynced and renamed over it (HELD_OPEN ones are overwritten in place), then its journal goes; the volume is flushed and every written database is read
+    back from the card and checked (bytes, header size, integrity_check) - written again once when it fails.
+    A crash at any point leaves either the old or the new database complete. Returns the names written; raises sqlite3.DatabaseError when a staged database is corrupt
     (the card keeps the old ones)."""
     d = mount / DB_DIR
     d.mkdir(exist_ok=True)
@@ -817,8 +975,7 @@ def publish_databases(mount: Path, stage: Path) -> list[str]:
         staged, card = stage / name, d / name
         if not staged.is_file():
             continue
-        journals = [d / f"{name}-{x}" for x in ("journal", "wal", "shm")]
-        if card.is_file() and not any(j.exists() for j in journals) and _same_content(staged, card):
+        if card.is_file() and not _forces_write(d, name) and _same_content(staged, card):
             continue
         if not _integrity_ok(staged):
             raise sqlite3.DatabaseError(
@@ -826,18 +983,30 @@ def publish_databases(mount: Path, stage: Path) -> list[str]:
             )
         todo.append(name)
     for name in todo:
-        new = d / f"{name}.new"
-        with open(stage / name, "rb") as src, open(new, "wb") as dst:
-            shutil.copyfileobj(src, dst, 1 << 20)
-            dst.flush()
-            os.fsync(dst.fileno())
-        _fsync_dir(d)
-        os.replace(new, d / name)
+        (_put_in_place if name in HELD_OPEN else _put)(stage / name, d, name)
         for x in ("journal", "wal", "shm"):
-            (d / f"{name}-{x}").unlink(missing_ok=True)
+            (d / f"{name}-{x}").unlink(missing_ok=True)  # also the player's stale empty journal
         _fsync_dir(d)
-    if "library.db" in todo:
-        (d / "thumbnails").unlink(missing_ok=True)  # the player's thumbnails of the old index
+    # `thumbnails` (the player's cover cache, keyed by path, size and mtime: a stale entry just misses) stays:
+    # SonixOS holds it open while the card is exported and writes it back after unplugging; deleting it frees a
+    # directory slot and clusters the player still uses, and a library.db put there later gets its data or size
+    if todo:
+        try:
+            syncfs(
+                mount
+            )  # on the card now, not only at eject: an unplug before the eject finds it complete
+        except OSError as e:
+            log.warning("%s: flush after writing the databases failed: %s", mount, e)
+    for name in todo:
+        problem = verify_on_card(d / name, stage / name)
+        if problem is not None:  # once more, then give up: the job reports it, never "written"
+            log.warning(
+                "%s/%s on the card failed its check (%s): written again", DB_DIR, name, problem
+            )
+            (_put_in_place if name in HELD_OPEN else _put)(stage / name, d, name)
+            syncfs(mount)
+            if (problem := verify_on_card(d / name, stage / name)) is not None:
+                raise OSError(f"{name} on the card failed its check after writing: {problem}")
     return todo
 
 
@@ -1301,7 +1470,7 @@ class Hiby(FileDeviceMixin, Device):
     async def _delete_databases(self, s: DeviceSession, manifest: Manifest) -> _Fresh | None:
         """Every commit: an unfinished transaction's journal is backed up and dropped, the
         library's star changes go onto the player's hearts (so the merged hearts are known), then library.db,
-        audiobooks.db, podcast.db (with journals) and the thumbnails are backed up, deleted and created empty
+        audiobooks.db, podcast.db (with journals) are backed up, deleted and created empty
         (ORGANIZE_STATE rules kept); the caller writes everything anew. The reverse sync ran before, so the player's
         plays, hearts, positions and playlists are in the libraries (when it failed, `_write_fresh_state` keeps the
         player's). None (in-place update) only when the delete itself fails."""
@@ -1322,19 +1491,35 @@ class Hiby(FileDeviceMixin, Device):
                         f.unlink()
 
         def work() -> _Fresh:
-            data = read_databases(self.mount, self._db_dir)
-            tables = read_playlist_tables(self.mount, self._db_dir)
+            if (cause := damage_of(d / "library.db")) is not None:
+                # nothing of a damaged library.db is taken over: hearts, plays and playlists come from the
+                # libraries and the plan (the reverse sync read nothing from it either)
+                log.warning(
+                    "%s: the player's library.db is damaged (%s): rebuilt in full", self.id, cause
+                )
+                data, tables = HibyData(), {}
+                old_ok = False
+            else:
+                data = read_databases(self.mount, self._db_dir)
+                tables = read_playlist_tables(self.mount, self._db_dir)
+                old_ok = True
             for name in SCHEMAS:
                 if (d / name).is_file():
                     shutil.copy2(d / name, backup / name)
             clear_index(self.mount, db_dir=self._db_dir, keep=kept)
             old_db = backup / "library.db"
-            return _Fresh(data=data, old_db=old_db if old_db.is_file() else None, playlists=tables)
+            return _Fresh(
+                data=data, old_db=old_db if old_ok and old_db.is_file() else None, playlists=tables
+            )
 
         try:
             await asyncio.to_thread(drop_journals)
-            if await asyncio.to_thread(_healthy, d / "library.db") and (
-                note := await self._write_hearts(s.data.get("library_starred") or {}, manifest)
+            if (
+                await asyncio.to_thread(damage_of, d / "library.db") is None
+                and await asyncio.to_thread(_healthy, d / "library.db")
+                and (
+                    note := await self._write_hearts(s.data.get("library_starred") or {}, manifest)
+                )
             ):
                 self._warn(s, note)
             fresh = await asyncio.to_thread(work)
@@ -1392,6 +1577,7 @@ class Hiby(FileDeviceMixin, Device):
             self._warn(s, f"favourites not written to the player: {e}")
             return
         s.data.setdefault("commit_counts", {})["device_hearts"] = len(add)
+        log.info("%s: %d hearts written to the new library.db", self.id, len(add))
         if self._favourites is not None:
             self._favourites = set(add)
 
@@ -1556,6 +1742,12 @@ class Hiby(FileDeviceMixin, Device):
         rules = self._rules()
 
         def work() -> DeviceFeedback:
+            if damage_of(self.mount / DB_DIR / "library.db") is not None:
+                # a damaged library.db's rows (if any are readable) are no listening data: a cut-short
+                # PLAY_COUNTS looks like reset counters, a lost FAVOURITES table like every heart removed.
+                # Nothing is sent; feedback_warnings names the damage and the commit rebuilds it.
+                self._favourites = None
+                return DeviceFeedback()
             data = read_databases(self.mount)
             self._favourites = data.favourites
             seen = self._seen_favourites()
@@ -1573,13 +1765,19 @@ class Hiby(FileDeviceMixin, Device):
 
     async def feedback_warnings(self) -> list[str]:
         """The player's library.db is gone or holds no songs while the card has files of ours: a firmware update
-        (or a reset) wiped it. The next sync builds it again and writes the library's favourites back."""
+        (or a reset) wiped it; or it is damaged (`damage_of`: cut short, another file's data, malformed). The next
+        sync builds it again and writes the library's favourites and playlists back."""
 
         def work() -> list[str]:
             manifest_file = self.mount / ".syncmusic"
             db = (self._db_dir or self.mount / DB_DIR) / "library.db"
             if not manifest_file.exists():
                 return []
+            if (cause := damage_of(db)) is not None:
+                log.warning(
+                    "%s: the player's library.db is damaged (%s): rebuilt in full", self.id, cause
+                )
+                return [PLAYER_DB_DAMAGED_WARNING.format(cause=cause)]
             try:
                 songs = _query(db, "SELECT COUNT(*) FROM MEDIA_TABLE")[0][0] if db.is_file() else 0
             except (sqlite3.Error, IndexError):

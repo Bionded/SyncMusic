@@ -290,3 +290,8 @@ def test_library_path_falls_back_to_the_default_layout_when_the_library_has_no_p
     layout = paths.PathLayout(music="{library_path}", music_multi_disc="{library_path}")
     t = track("t1", title="Song", artist="A", album_artist="A", album="B", year=2020)
     assert paths.render(t, "mp3", PathRules(), layout) == paths.render(t, "mp3", PathRules())
+
+
+def test_overlay_counts_name_length_in_bytes():
+    """A container's own file system (overlay) sits on a Linux one: 255 bytes per name, not 255 characters."""
+    assert PathRules.for_filesystem("overlay") == EXT4

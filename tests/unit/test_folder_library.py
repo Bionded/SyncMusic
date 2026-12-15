@@ -333,3 +333,24 @@ async def test_media_type_of_the_library(tmp_path):
         root, default_kind="podcast", subfolder_kinds={"Книга": "music"}
     ).snapshot()
     assert {t.kind for t in snap.tracks.values()} == {MediaKind.MUSIC}
+
+
+async def test_playlist_read_error_fails_the_read(lib, root, monkeypatch):
+    """An I/O error reading a playlist (a share that stopped answering) fails the library read instead of
+    leaving the playlist out (its tracks would leave every device whose rules use it); a playlist deleted
+    since the listing is just left out."""
+    (root / "Music" / "mix.m3u8").write_text(
+        "Скрябін (1988)/01 - Група крові.mp3\n", encoding="utf-8"
+    )
+    real = Path.read_bytes
+
+    def flaky(self, error=OSError(5, "Input/output error")):
+        if self.suffix == ".m3u8":
+            raise error
+        return real(self)
+
+    monkeypatch.setattr(Path, "read_bytes", flaky)
+    with pytest.raises(OSError, match="Input/output"):
+        await lib.snapshot()
+    monkeypatch.setattr(Path, "read_bytes", lambda self: flaky(self, FileNotFoundError(2, "gone")))
+    assert (await lib.snapshot()).playlists == {}

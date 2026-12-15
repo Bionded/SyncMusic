@@ -63,7 +63,12 @@ plan as *no longer synced*, with the usual confirmation for many removals.
 - Before each change to the player's databases SyncMusic keeps a copy under `<cache>/device-backups/`.
 - The player's databases are built on the computer and copied onto the player only when their content changed, by
   writing a new file and renaming it over the old one, so an unplug never leaves a half-written database behind. An
-  update with nothing new writes nothing to the player.
+  update with nothing new writes nothing to the player. After writing, SyncMusic reads the database back from the
+  card and checks it before the sync reports it written.
+- **Damaged song database:** if the player's library database comes back damaged (cut short, or holding another
+  file's data, so the player shows an empty library), the device page says so. Nothing is read back from it (no
+  favourite is removed from your library), and the next sync builds it again with your favourites and playlists.
+  Playlists you made only on the player and never synced back are lost with it.
 - **Eject before unplugging**, and after unplugging let the R1 finish updating its library before you connect it
   again or switch it off. If the player's file system is reported as damaged, use **Repair** on the device page (or
   check the card on a computer: `fsck.exfat` / `fsck.vfat`). SyncMusic checks this as soon as the player is

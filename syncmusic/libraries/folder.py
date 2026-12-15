@@ -592,8 +592,10 @@ class FolderLibrary(Library):
         left out (one warning per playlist). Name: `#PLAYLIST:` or the file name."""
         try:
             raw = (self.root / rel).read_bytes()
-        except OSError:
-            return None
+        except (FileNotFoundError, PermissionError):
+            return None  # gone since the listing, or not ours to read: not in the snapshot
+        # any other error (an I/O error, a share that stopped answering) fails the read: a playlist missing from
+        # the snapshot would remove its tracks from every device whose rules use it
         try:
             text = raw.decode("utf-8-sig")
         except UnicodeDecodeError:

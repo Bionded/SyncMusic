@@ -47,7 +47,8 @@ class PathRules(BaseModel):
             return cls(max_path_len=240)
         if fs in ("ntfs", "ntfs3"):
             return cls(max_path_len=240)
-        if fs in ("ext4", "ext3", "ext2", "btrfs", "xfs", "f2fs", "tmpfs", "zfs"):
+        # overlay: a container's own file system, on top of one of these
+        if fs in ("ext4", "ext3", "ext2", "btrfs", "xfs", "f2fs", "tmpfs", "zfs", "overlay"):
             return cls(
                 forbidden_chars="/",
                 strip_trailing="",

@@ -54,6 +54,9 @@ versions follow [Semantic Versioning](https://semver.org/).
 - If both copies of SyncMusic's sync record on a player are damaged, the device page offers **Rebuild from files**: the damaged copies are moved aside and the next sync starts as a first sync that can adopt the files already on the player, instead of wiping it.
 
 ### Fixed
+- A device folder inside a Docker container's own file system no longer fails with "file name too long" on long non-Latin titles: names are shortened to the file system's 255 bytes.
+- A temporary Audiobookshelf error (server error, rejected token, lost connection) while reading collections or playlists no longer makes the books and episodes in them get removed from the player: the library counts as unavailable for that sync instead. The same goes for a playlist file of a folder library that cannot be read because of an I/O error.
+- HiBy R1 (SonixOS): a damaged song database on the player (cut short, or holding another file's data, which showed up as an empty library after a sync) is now recognised and named on the device page, nothing is read back from it, and the sync builds it again with your favourites and playlists. The database is now flushed to the card and read back and checked before a sync reports it written, it is no longer rewritten on every update when nothing changed, and the player's cover cache, which the player keeps open while connected, is no longer deleted.
 - A device's Overview no longer redraws itself a moment after opening: the space map or a card you had just opened stays open.
 - Planning a sync no longer fails with "No such file or directory" on a player with "stay ready" on: the player stays mounted until the plan is finished, and a player unplugged while planning gets a clear message.
 - The plan page no longer shows an old plan after free space, an interrupted sync or the templates changed: only the plan a waiting player offers is reopened, otherwise it plans fresh.

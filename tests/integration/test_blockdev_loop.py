@@ -217,8 +217,10 @@ def test_mount_refuses_system_disk(guard, tmp_path):
     import asyncio
 
     root = next(  # the disk of / (nvme, mmcblk, sda on a CI runner, vda in a VM)
-        d for d in scan_block_devices(with_udev=False) if "/" in d.all_mountpoints()
+        (d for d in scan_block_devices(with_udev=False) if "/" in d.all_mountpoints()), None
     )
+    if root is None:
+        pytest.skip("/ is not on a block device here (container overlay file system)")
     for target in [root.path, *(p.path for p in root.partitions())]:
         with pytest.raises(GuardError):
             asyncio.run(mnt.mount(guard, target, "x", tmp_path))

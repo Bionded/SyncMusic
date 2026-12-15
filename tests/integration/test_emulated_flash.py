@@ -5,10 +5,13 @@ probe-mounted manifest (tests/scenarios/probe_mount.py)."""
 
 from __future__ import annotations
 
+import contextlib
+
 import pytest
 
 from syncmusic.core.models import ActionKind, MediaKind
 from syncmusic.core.sync import RegisterRequest
+from syncmusic.infra.blockdev.mount import DamagedFilesystemError
 from tests.emulated import (
     abs_config,
     attach,
@@ -111,7 +114,10 @@ async def test_device_io_error_stops_the_sync(services, tmp_path):
             )
 
             grow(store, 1024)
-            await app.sync.eject(cfg.id)  # the file system may have gone read-only after the errors
+            # the file system may have gone read-only after the errors, and the failed write may have left FAT
+            # errors: eject then reports them with everything unmounted; repaired below
+            with contextlib.suppress(DamagedFilesystemError):
+                await app.sync.eject(cfg.id)
             unplug(disk)
             await app.sync.on_disk_removed(blk.name)
             replug(disk)

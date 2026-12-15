@@ -179,6 +179,35 @@ async def test_series_and_collections():
     assert ids({"inPlaylist": {"name": "Літо"}}) == {"b3:b3-1", "b1:b1-1", "b1:b1-2"}
 
 
+<<<<<<< ours
+=======
+async def test_server_without_collections_has_none(server):
+    """Only a missing route (404, an older server) means no collections; the read goes on."""
+    server.add_collection("c1", "Літо", ["b1"])
+    server.collections_fail = 404
+    lib = make(server)
+    await lib.state_token()
+    snap = await lib.snapshot()
+    assert snap.playlists == {} and "b1:b1-1" in snap.tracks
+
+
+@pytest.mark.parametrize("fail", [500, 503, 401, 403, "down"])
+async def test_collections_error_fails_the_read_instead_of_emptying_them(server, fail):
+    """A server error, a rejected token or a lost connection on the collections route fails the library read
+    (the sync then treats the library as unavailable and removes nothing), never an empty set of collections
+    whose books would be removed from the player."""
+    import httpx
+
+    server.add_collection("c1", "Літо", ["b1"])
+    server.collections_fail = fail
+    lib = make(server)
+    with pytest.raises(httpx.HTTPError):
+        await lib.state_token()
+    with pytest.raises(httpx.HTTPError):
+        await lib.snapshot()
+
+
+>>>>>>> theirs
 async def test_playlists_select_books_and_episodes():
     """A user playlist is membership for a rule: a book is its files, an episode is that episode.
     Adding, removing or renaming changes the library; reordering does not. A page size of 1 still
@@ -252,3 +281,24 @@ async def test_playlist_route_missing_keeps_collections():
     [pl] = snap.playlists.values()
     assert pl.ref.item_id == "collection:c1" and [r.item_id for r in pl.track_refs] == ["b1:b1-1"]
     await lib.close()
+<<<<<<< ours
+=======
+
+
+@pytest.mark.parametrize("fail", [500, 401])
+async def test_playlists_error_fails_the_read_instead_of_emptying_them(fail):
+    """A server error or a rejected token on the playlists route fails the library read, never an empty
+    set of playlists whose items would be removed from the player."""
+    import httpx
+
+    srv = FakeABS()
+    srv.add_book("b1", "Воно", [("1.mp3", 10.0)])
+    srv.add_playlist("pl", "Книги", "lb", [{"libraryItemId": "b1"}])
+    srv.playlists_fail = fail
+    lib = make(srv)
+    with pytest.raises(httpx.HTTPError):
+        await lib.state_token()
+    with pytest.raises(httpx.HTTPError):
+        await lib.snapshot()
+    await lib.close()
+>>>>>>> theirs

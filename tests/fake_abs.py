@@ -27,8 +27,17 @@ class FakeABS(httpx.AsyncBaseTransport):
             tuple[str, str | None, dict[str, Any]]
         ] = []  # PATCH /api/me/progress calls
         self.collections: list[dict[str, Any]] = []  # book library `lb`
+<<<<<<< ours
         self.playlists: list[dict[str, Any]] = []  # user playlists, any book or podcast library
         self.hide_playlists = False  # the playlists route answers 404, like a server without it
+=======
+        # the collections route answers this status instead (404: an older server without it), or "down":
+        # the connection fails
+        self.collections_fail: int | str | None = None
+        self.playlists: list[dict[str, Any]] = []  # user playlists, any book or podcast library
+        self.hide_playlists = False  # the playlists route answers 404, like a server without it
+        self.playlists_fail: int | None = None  # the playlists route answers this status instead
+>>>>>>> theirs
         self.clock = 1_700_000_000_000
         self.ignore_page = False  # misbehaving server: always answers the first page
 
@@ -222,11 +231,20 @@ class FakeABS(httpx.AsyncBaseTransport):
         if path == "/api/libraries":
             return httpx.Response(200, json={"libraries": self.libraries})
         if m := re.fullmatch(r"/api/libraries/([^/]+)/collections", path):
+            if self.collections_fail == "down":
+                raise httpx.ConnectError("connection refused", request=request)
+            if self.collections_fail is not None:
+                return httpx.Response(int(self.collections_fail), text="error")
             rows = [c for c in self.collections if c["libraryId"] == m.group(1)]
             return httpx.Response(200, json={"results": rows, "total": len(rows)})
         if m := re.fullmatch(r"/api/libraries/([^/]+)/playlists", path):
             if self.hide_playlists:
                 return httpx.Response(404, text="Not Found")
+<<<<<<< ours
+=======
+            if self.playlists_fail is not None:
+                return httpx.Response(self.playlists_fail, text="error")
+>>>>>>> theirs
             rows = [p for p in self.playlists if p["libraryId"] == m.group(1)]
             limit, page = int(q.get("limit", 0)) or len(rows) or 1, int(q.get("page", 0))
             chunk = rows[page * limit : (page + 1) * limit]
