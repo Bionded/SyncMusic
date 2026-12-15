@@ -3,7 +3,7 @@
 All notable changes to SyncMusic are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/),
 versions follow [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.2.6] - 2026-12-15
 
 ### Added
 - Audiobookshelf playlists can be used in a rule to choose which books and episodes to sync. **Don't put these playlists on the device** keeps the playlist file off the player.
