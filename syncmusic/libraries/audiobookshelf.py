@@ -312,12 +312,8 @@ class AudiobookshelfLibrary(Library, FeedbackSink):
         )
 
     async def _playlists(self, lib: dict[str, Any]) -> list[dict[str, Any]]:
-<<<<<<< ours
-        """The user's playlists in this library; a server without them has none.
-=======
         """The user's playlists in this library; a server without the route (404) has none. Any other error
         fails the read, like for collections: an empty list would make the sync remove the playlists' items.
->>>>>>> theirs
 
         ABS 2.37 returns every playlist when `limit` is 0 and one page when it is set, so this pages
         the same way as items."""
@@ -343,15 +339,10 @@ class AudiobookshelfLibrary(Library, FeedbackSink):
                 if not rows or len(out) >= total:
                     return out
                 page += 1
-<<<<<<< ours
-        except httpx.HTTPStatusError:
-            return []
-=======
         except httpx.HTTPStatusError as e:
             if e.response.status_code == 404:
                 return []
             raise
->>>>>>> theirs
 
     def _playlist(self, p: dict[str, Any], tracks: dict[str, Track]) -> Playlist:
         """A user playlist as membership: a book is its files in chapter order, an episode is one track."""

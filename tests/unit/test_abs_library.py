@@ -179,8 +179,6 @@ async def test_series_and_collections():
     assert ids({"inPlaylist": {"name": "Літо"}}) == {"b3:b3-1", "b1:b1-1", "b1:b1-2"}
 
 
-<<<<<<< ours
-=======
 async def test_server_without_collections_has_none(server):
     """Only a missing route (404, an older server) means no collections; the read goes on."""
     server.add_collection("c1", "Літо", ["b1"])
@@ -207,7 +205,6 @@ async def test_collections_error_fails_the_read_instead_of_emptying_them(server,
         await lib.snapshot()
 
 
->>>>>>> theirs
 async def test_playlists_select_books_and_episodes():
     """A user playlist is membership for a rule: a book is its files, an episode is that episode.
     Adding, removing or renaming changes the library; reordering does not. A page size of 1 still
@@ -281,8 +278,6 @@ async def test_playlist_route_missing_keeps_collections():
     [pl] = snap.playlists.values()
     assert pl.ref.item_id == "collection:c1" and [r.item_id for r in pl.track_refs] == ["b1:b1-1"]
     await lib.close()
-<<<<<<< ours
-=======
 
 
 @pytest.mark.parametrize("fail", [500, 401])
@@ -301,4 +296,3 @@ async def test_playlists_error_fails_the_read_instead_of_emptying_them(fail):
     with pytest.raises(httpx.HTTPError):
         await lib.snapshot()
     await lib.close()
->>>>>>> theirs
