@@ -658,8 +658,13 @@ async function load(ctx) {
   // only the Overview shows it: its late redraw on another tab would undo what the user ticked there
   const overview = !ctx.params.tab || ctx.params.tab === "overview";
   if (overview && ctx.state.integrity !== undefined && !ctx.state.integrityEstimate) {
-    // sizes from the manifest: never holds up the page
-    get(`/devices/${encodeURIComponent(id)}/integrity/estimate`).then((e) => { ctx.state.integrityEstimate = e; ctx.rerender(); }).catch(() => {});
+    // sizes from the manifest: never holds up the page, and fills only its own line (a full redraw would close
+    // what the user just opened, e.g. the space map)
+    get(`/devices/${encodeURIComponent(id)}/integrity/estimate`).then((e) => {
+      ctx.state.integrityEstimate = e;
+      const slot = location.hash === ctx.hash && document.querySelector("[data-estimate-slot]");
+      if (slot) setHtml(slot, estimateLine(e));
+    }).catch(() => {});
   }
   // a skipped/failed update older than a full sync that wrote the device does not drive the line
   const superseded = ["failed", "skipped"].includes(info.last_update?.status) && info.update?.state === "ok";
@@ -1021,7 +1026,7 @@ function healthCard(ctx, idle) {
     <div class="dev-health-acts">
       <div class="field"><label for="integrityMode">${t("dev.integrity_mode")}</label><select id="integrityMode">
         ${["quick", "full", "deep"].map((m) => html`<option value="${m}">${t(`dev.integrity_mode.${m}`)}</option>`)}</select></div>
-      ${estimateLine(ctx.state.integrityEstimate)}
+      <span data-estimate-slot>${estimateLine(ctx.state.integrityEstimate)}</span>
       <div class="toolbar">${r?.broken?.length ? html`<button type="button" class="btn small danger" data-action="integrityFix" ${idle ? "" : "disabled"}>${t("dev.integrity_fix", { n: r.broken.length })}</button>` : ""}
         <button type="button" class="btn small" data-action="integrityRun" ${idle ? "" : "disabled"}>${t("dev.integrity_run")}</button></div></div></section>`;
 }

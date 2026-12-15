@@ -53,6 +53,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 - If both copies of SyncMusic's sync record on a player are damaged, the device page offers **Rebuild from files**: the damaged copies are moved aside and the next sync starts as a first sync that can adopt the files already on the player, instead of wiping it.
 
 ### Fixed
+- A device's Overview no longer redraws itself a moment after opening: the space map or a card you had just opened stays open.
+- Planning a sync no longer fails with "No such file or directory" on a player with "stay ready" on: the player stays mounted until the plan is finished, and a player unplugged while planning gets a clear message.
 - The plan page no longer shows an old plan after free space, an interrupted sync or the templates changed: only the plan a waiting player offers is reopened, otherwise it plans fresh.
 - **Review plan** no longer plans again when a plan for the player is already ready (for example after a connect that asks first): the dashboard, the device page and the notification open that plan; **Plan again** still makes a fresh one.
 - Compás players: when a firmware update or a reset clears the player's library, the plan and the sync report say so and the next sync puts your favourites and ratings back.

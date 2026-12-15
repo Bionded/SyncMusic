@@ -397,3 +397,42 @@ async def test_an_unplug_cancels_the_waiting_unmount(env, tmp_path, monkeypatch)
     await asyncio.sleep(0.5)
     assert task.cancelled() and "flash" not in app.sync._ready_tasks
     assert unmounted == []
+
+
+async def test_a_slow_plan_keeps_the_device_mounted(env, tmp_path, monkeypatch):
+    app, c = env
+    unmounted = await _ready_device(app, c, tmp_path, monkeypatch)
+    release = asyncio.Event()
+    seen: list[bool] = []
+
+    async def slow_plan(device_id, **kw):
+        app.sync._schedule_ready_unmount(device_id)  # what open_device does
+        await asyncio.sleep(0.2)  # waiting for the libraries, longer than the idle time
+        seen.append(device_id in app.sync._mounts)
+        release.set()
+        return "plan"
+
+    monkeypatch.setattr(app.sync, "_plan", slow_plan)
+    assert await app.sync.plan("flash") == "plan"
+    assert seen == [True] and unmounted == []  # never unmounted while planning
+    await app.sync._ready_tasks["flash"]  # once the plan is done, the idle unmount runs
+    assert len(unmounted) == 1
+
+
+async def test_a_mount_vanishing_mid_plan_is_a_clear_error(env, tmp_path, monkeypatch):
+    import pytest
+
+    from syncmusic.core.sync import SyncError
+
+    app, c = env
+    await _ready_device(app, c, tmp_path, monkeypatch)
+
+    async def gone(device_id, **kw):
+        raise FileNotFoundError(2, "No such file or directory", "/mnt/x/flash")
+
+    monkeypatch.setattr(app.sync, "_plan", gone)
+    monkeypatch.setattr(mnt, "is_live", lambda m: False)
+    with pytest.raises(SyncError, match="disconnected or unmounted while planning") as e:
+        await app.sync.plan("flash")
+    assert e.value.code == "not_connected"
+    assert app.sync._plan_holds == {}

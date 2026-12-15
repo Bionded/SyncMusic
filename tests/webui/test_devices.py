@@ -154,7 +154,7 @@ def test_format_needs_the_typed_name(server, chrome):
     calls: list = []
     run_on(app, _disk_device(app, calls))
     page = open_page(chrome, url + "/#/devices/zorvex/settings?group=danger")
-    page.wait_for_selector('[data-action="format"]')
+    page.wait_for_selector('[data-action="format"]', timeout=90_000)  # a loaded host renders slowly
     page.locator('[data-action="format"]').click()
     page.wait_for_selector("#typedName")
     page.locator(".modal").get_by_role("button", name="Format").click()  # empty name

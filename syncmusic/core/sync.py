@@ -552,6 +552,9 @@ class SyncService:
             str, asyncio.Task[Any]
         ] = {}  # device id -> its latest update trigger
         self._appeared: dict[str, float] = {}  # device id -> monotonic time its disk appeared
+        self._plan_holds: dict[
+            str, int
+        ] = {}  # device id → plans running on it (no ready unmount meanwhile)
         self._ready_tasks: dict[
             str, asyncio.Task[None]
         ] = {}  # stay-ready devices: their idle unmount
@@ -2047,7 +2050,11 @@ class SyncService:
     async def _ready_unmount(self, device_id: str) -> None:
         await asyncio.sleep(self.READY_IDLE_S)
         # a job holds it: unmount once it is done
-        while self.ctx.jobs.device_busy(device_id) or self.ctx.jobs.running_for_device(device_id):  # noqa: ASYNC110
+        while (  # noqa: ASYNC110
+            self.ctx.jobs.device_busy(device_id)
+            or self.ctx.jobs.running_for_device(device_id)
+            or self._plan_holds.get(device_id, 0) > 0  # a plan is reading it
+        ):
             await asyncio.sleep(self.READY_BUSY_POLL_S)
         if self._ready_tasks.get(device_id) is not asyncio.current_task():
             return  # a newer open replaced this wait
@@ -2617,6 +2624,37 @@ class SyncService:
         return out
 
     async def plan(
+        self,
+        device_id: str,
+        *,
+        force: bool = False,
+        auto: bool = False,
+        removal: bool = False,
+        register: bool = True,
+    ) -> PlanContext:
+        """The device's sync plan (see `_plan`), holding the device for its whole duration: a stay-ready
+        device is not unmounted while the plan waits for the libraries; a mount that vanishes anyway (the
+        player was unplugged) is a clear error, not a raw file-not-found."""
+        self._plan_holds[device_id] = self._plan_holds.get(device_id, 0) + 1
+        try:
+            return await self._plan(
+                device_id, force=force, auto=auto, removal=removal, register=register
+            )
+        except FileNotFoundError as e:
+            m = self._mounts.get(device_id)
+            if m is not None and await asyncio.to_thread(mnt.is_live, m):
+                raise
+            raise SyncError(
+                f"the player was disconnected or unmounted while planning: {e}", "not_connected"
+            ) from e
+        finally:
+            left = self._plan_holds.get(device_id, 1) - 1
+            if left > 0:
+                self._plan_holds[device_id] = left
+            else:
+                self._plan_holds.pop(device_id, None)
+
+    async def _plan(
         self,
         device_id: str,
         *,

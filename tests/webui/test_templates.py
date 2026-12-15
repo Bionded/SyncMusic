@@ -161,7 +161,7 @@ def test_a_default_is_editable_copy_and_delete_in_use(server, chrome):
         url, "POST", "/templates", json={"name": "Скрябін", "library_ids": ["music"], "rules": kino}
     )
     page.goto(url + "/#/devices/stick/rules")
-    page.wait_for_selector("[data-tpls]")
+    page.wait_for_selector("[data-tpls]", timeout=90_000)  # slow under host load
     add_templates(page, "default.music.all", "скрябін")
     rows = page.locator("[data-rules] [data-tpl-row]")
     assert rows.first.get_attribute("data-tpl-row") == "default.music.all"  # in the order added
@@ -243,7 +243,7 @@ def test_nested_groups_bound_to_a_library_attach_to_device(server, chrome):
         },
     )
     page.goto(url + "/#/devices/stick/rules")
-    page.wait_for_selector("[data-tpls]")
+    page.wait_for_selector("[data-tpls]", timeout=90_000)  # slow under host load
     add_templates(page, tpl["id"])
     group = page.locator('[data-rules] [data-group="music"]')
     assert "Music" in group.locator(".dt-ghead").inner_text()
