@@ -85,8 +85,9 @@ and nothing is saved until *Register* on the last step. *Show all steps on one p
 A rule without conditions takes everything of its libraries. Templates show a live preview (count and size), and
 the **YAML** tab shows the same rules as text; Navidrome smart playlists (`.nsp`) can be imported and used as-is.
 
-Drag a template, a rule or a condition by its grip to change the order (mouse or touch); with
-the keyboard focus the grip and press Alt+↑/↓.
+Drag a template, a library group, a rule or a condition by its grip to change the order (mouse or touch); with
+the keyboard focus the grip and press Alt+↑/↓. On a device, moving a library group above another decides which
+server's items are left off when space runs out.
 
 Items you send to a device from a library page, or remove from the device's contents, are kept as **hand-picked**
 items of the device's own rules.
