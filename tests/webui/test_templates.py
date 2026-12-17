@@ -183,6 +183,61 @@ def test_a_default_is_editable_copy_and_delete_in_use(server, chrome):
     assert page.errors == []
 
 
+def test_a_later_library_can_rank_above_an_earlier_one(server, chrome):
+    """Library groups on a device can change places. The saved order is the priority when space runs out,
+    so a library added later can rank above one added first."""
+    url, app, tmp_path = server
+    books = tmp_path / "books"
+    make_music(books / "Author" / "Chapter.mp3", title="Chapter", artist="Author", album="Book")
+    _api(
+        url,
+        "POST",
+        "/libraries",
+        json={"id": "books", "type": "folder", "name": "Books", "settings": {"root": str(books)}},
+    )
+    (tmp_path / "player").mkdir()
+    _api(
+        url,
+        "POST",
+        "/devices/register",
+        json={
+            "name": "Player",
+            "mount_path": str(tmp_path / "player"),
+            "type": "flashdrive",
+            "rule_set": {"template_ids": []},
+        },
+    )
+    page = open_page(chrome, url + "/#/devices/player/rules")
+    page.wait_for_selector("[data-tpls]", timeout=90_000)  # slow under host load
+    add_templates(page, "default.music.all", "default.books.all")
+    groups = page.locator("[data-rules] .dt-group")
+    assert groups.nth(0).get_attribute("data-group") == "music"  # added first, so it starts above
+    assert groups.nth(1).get_attribute("data-group") == "books"
+    assert page.locator(
+        '.dt-group[data-group="music"] [data-action="rulesMoveGroup"][data-d="-1"]'
+    ).is_disabled()
+    page.locator(
+        '.dt-group[data-group="books"] [data-action="rulesMoveGroup"][data-d="-1"]'
+    ).click()
+    assert groups.nth(0).get_attribute("data-group") == "books"
+    assert page.locator('.dt-group[data-group="books"] .dt-rank b').inner_text() == "1"
+    # drag the group back under Music, then drag it above again
+    page.locator('.dt-group[data-group="books"] .dt-ghead [data-grip]').drag_to(
+        page.locator('.dt-group[data-group="music"]')
+    )
+    assert groups.nth(0).get_attribute("data-group") == "music"
+    page.locator('.dt-group[data-group="books"] .dt-ghead [data-grip]').drag_to(
+        page.locator('.dt-group[data-group="music"]')
+    )
+    assert groups.nth(0).get_attribute("data-group") == "books"
+    assert page.locator('.dt-group[data-group="books"] .dt-rank b').inner_text() == "1"
+    save_templates(page)
+    rs = _api(url, "GET", "/devices/player")["config"]["rule_set"]
+    assert rs["template_ids"] == ["default.books.all", "default.music.all"]
+    assert rs["priority"] == ["default.books.all", "default.music.all"]
+    assert page.errors == []
+
+
 def test_nested_groups_bound_to_a_library_attach_to_device(server, chrome):
     """library Music: (in playlist XXX and artist Скрябін) or in playlist ZZZ - built visually with a nested
     group, Test shows the matches and size, saved with its library, then linked on a device's Rules tab."""

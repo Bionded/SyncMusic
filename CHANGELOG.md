@@ -5,6 +5,9 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+- A device can put one library above another on its Templates tab. That order decides what is left off when space runs out.
+
 ## [0.2.6] - 2026-12-15
 
 ### Added
