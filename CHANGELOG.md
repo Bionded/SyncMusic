@@ -3,7 +3,7 @@
 All notable changes to SyncMusic are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/),
 versions follow [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.2.7] - 2026-12-26
 
 ### Added
 - HiBy R1 (SonixOS): the device page, and the plan before the first sync, strongly recommend turning off **Detect changes** on the player (*Settings → Library*): with it on, the player can lose its library database after a sync. SyncMusic adds new tracks to the player's library itself. **I turned it off** hides the recommendation for that player (*Device settings → Player library* brings it back), and a damaged or reset player database warning now names Detect changes and links to how to turn it off.
