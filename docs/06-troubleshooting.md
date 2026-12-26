@@ -20,9 +20,21 @@ that holds a system mount or swap (or, if you configured an allowlist, a disk no
 cannot be switched off.
 
 ## The player shows old content after a sync
-- **HiBy R1:** reboot the player after the sync.
+- **HiBy R1:** reboot the player after the sync. An empty library instead: see
+  [below](#hiby-r1-empty-library-or-no-database-after-a-sync).
 - **Rockbox:** let it update its database (*Database → Initialize now* on the player if it does not do it by itself).
 - **iPod:** always eject with SyncMusic's **Eject** before unplugging, so the database is written completely.
+
+## HiBy R1: empty library or "no database" after a sync
+The device page then says that the player's song database is damaged (or missing). Nothing is read back from it
+(no favourite is removed from your library), and the next sync builds it again with your favourites and playlists.
+
+The most likely cause is the player's own **Detect changes**: it rescans and rewrites the database after unplugging
+while the player still has an old view of the card. **Turn it off on the R1** (*Settings → Library → Detect
+changes*) - strongly recommended, otherwise the database can be lost again. SyncMusic adds new tracks to the
+player's library itself; files you change on the card outside SyncMusic show only after a rescan on the player.
+SyncMusic cannot change this setting for you; a reset of the player can switch it on again. Details:
+[Turn off Detect changes](04-devices.md#turn-off-detect-changes).
 
 ## The file system is damaged
 When reading or writing fails with a file system error, the device page shows a banner and automatic syncs stop.
@@ -91,6 +103,12 @@ again; the plan says "re-linked N items", and listening data read from the devic
 fit more than one library item are left as orphans.
 
 ![Player contents](img/device-contents.png)
+
+## After a Navidrome upgrade
+Navidrome 0.66 converts all dates in its database at its first start, so every song looks touched to SyncMusic once.
+Nothing is copied to your players again, and ratings, play counts and favourites stay.
+Converted files in the processing cache are not recognised any more: a song that has to be written again later (or to
+another player) is converted once more.
 
 ## The sync stopped with "unmounted during the sync"
 The disk went away (cable, power, or a desktop automounter unmounted it). Plug it in again and sync: the next plan

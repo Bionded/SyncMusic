@@ -214,3 +214,12 @@ def _pairing_attempts_unthrottled(monkeypatch):
     from syncmusic.infra import clients
 
     monkeypatch.setattr(clients, "ATTEMPTS_PER_SECOND", 10_000)
+
+
+@pytest.fixture
+def all_filesystems(monkeypatch):
+    """Every file system can be made, whatever mkfs tools the test host has (format API answers)."""
+    from syncmusic import facade
+    from syncmusic.infra.blockdev.format import FILESYSTEMS
+
+    monkeypatch.setattr(facade, "filesystem_support", lambda: dict.fromkeys(FILESYSTEMS))

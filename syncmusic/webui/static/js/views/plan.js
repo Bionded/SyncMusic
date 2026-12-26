@@ -7,12 +7,12 @@
 // nothing.
 import { html, bytes, when, setHtml } from "../dom.js";
 import { t, addStrings } from "../i18n.js";
-import { helpTip } from "../help.js";
+import { helpTip, DOCS_BASE } from "../help.js";
 import { get, post, patch, del } from "../api.js";
 import { badge, toast, confirm, errorBox, problemBox } from "../ui.js";
 import { icon } from "../icons.js";
 import { goFrom } from "../router.js";
-import { dbSizeLine, mib, deviceIcon, thumb, suggestText, openJob } from "./common.js";
+import { dbSizeLine, mib, deviceIcon, thumb, suggestText, openJob, needsDetectOff, detectChangesCard, detectWarning, detectChangesOff } from "./common.js";
 
 addStrings({
   "plan.group_n": "{n} items",
@@ -816,6 +816,8 @@ function warnings(ctx, removes, removeOk, reasons) {
     out.push(html`<div class="callout" data-remove-info>${t("plan.remove_info", { n: removes })}
       <button type="button" class="btn small ghost" data-action="planGroup" data-group="remove">${t("plan.remove_info_show")}</button></div>`);
   }
+  // before the first sync onto a SonixOS player: its own Detect changes can lose the database we write
+  if (plan.first_sync && needsDetectOff(cfg)) out.push(detectChangesCard(cfg, DOCS_BASE, "plan-warn"));
   for (const r of reasons) out.push(box(t("plan.confirm_reason"), cap(r), html`data-warn="confirm"`));
   if (plan.db && plan.db.level !== "ok") {
     out.push(box(t(plan.db.level === "over" ? "plan.w.db_over" : "plan.w.db_warn"),
@@ -848,7 +850,7 @@ function warnings(ctx, removes, removeOk, reasons) {
   // the cards below say these already: the device limit, the forced plan's left-out items, does not fit
   const shown = (w) => (plan.limit?.left_out.length && w.includes("left out by the device limit"))
     || w.startsWith("forced sync:") || (plan.does_not_fit && w.startsWith("does not fit:"));
-  for (const w of plan.warnings.filter((x) => !shown(x))) out.push(box("", cap(w), html`data-warn="plan"`));
+  for (const w of plan.warnings.filter((x) => !shown(x))) out.push(box("", detectWarning(cap(w), DOCS_BASE), html`data-warn="plan"`));
   return out;
 }
 
@@ -992,6 +994,12 @@ export const actions = {
     ctx.state.cfg = await patch(`/devices/${encodeURIComponent(cfg.id)}`, { sync: { ...config.sync, no_cache: true } });
     el.closest("[data-warn]")?.remove();
     toast(t("plan.nocache_done", { name: cfg.name }), "ok");
+  },
+  async detectChangesOff(el, ctx) { // the user turned the player's Detect changes off
+    el.disabled = true;
+    try { ctx.state.cfg = await detectChangesOff(ctx.state.cfg); }
+    catch (e) { el.disabled = false; toast(e.message, "error"); return; }
+    el.closest("[data-detect-changes]")?.remove();
   },
   async gentleOn(el, ctx) {
     const { cfg } = ctx.state;

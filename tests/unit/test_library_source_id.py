@@ -88,11 +88,12 @@ async def test_local_folder_same_fs_under_two_mount_points(tmp_path, monkeypatch
         (tmp_path / point / "Music").mkdir(parents=True)
     dev = os.stat(tmp_path).st_dev
     mm = f"{os.major(dev)}:{os.minor(dev)}"
+    other = "254:7" if mm != "254:7" else "254:8"  # never the device tmp_path is on
     info = tmp_path / "mountinfo"
     info.write_text(
         f"1 0 {mm} /data {tmp_path / 'm1'} rw - ext4 /dev/x rw\n"
         f"2 0 {mm} /data {tmp_path / 'm2'} rw - ext4 /dev/x rw\n"
-        f"3 0 0:99 / {tmp_path / 'm2' / 'Music'} rw - tmpfs tmpfs rw\n"  # another device: ignored
+        f"3 0 {other} / {tmp_path / 'm2' / 'Music'} rw - tmpfs tmpfs rw\n"  # another device: ignored
     )
     monkeypatch.setattr(folder_mod, "MOUNTINFO", info)
     monkeypatch.setattr(folder_mod, "_fs_uuid", lambda d: "UUID-1" if d == dev else None)

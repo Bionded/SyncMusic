@@ -47,3 +47,14 @@ def test_compas_to_sonixos():
 def test_rejected_value_falls_back_to_defaults():
     out, dropped = sibling_settings("hiby", "hiby_compas", {"formats": ["nope-format"]})
     _validate("hiby_compas", out)
+
+
+def test_detect_changes_confirmation_is_asked_again_after_a_firmware_switch():
+    """'Detect changes is off' is a SonixOS setting of the player: Compás drops it, and back on SonixOS the
+    recommendation to turn it off shows again."""
+    assert registry.device_class("hiby").Settings().detect_changes_off is False
+    out, dropped = sibling_settings("hiby", "hiby_compas", {"detect_changes_off": True})
+    assert "detect_changes_off" in dropped and "detect_changes_off" not in out
+    back, _ = sibling_settings("hiby_compas", "hiby", out)
+    assert _validate("hiby", back).detect_changes_off is False
+    assert "detect_changes_off" not in registry.device_class("hiby_compas").Settings.model_fields

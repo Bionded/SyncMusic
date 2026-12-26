@@ -155,7 +155,7 @@ class FakeNavidrome(httpx.AsyncBaseTransport):
                         "codec": s.get("_codec", "MP3"),
                         "size": s["size"],
                         "albumId": s.get("albumId"),
-                        "updatedAt": "2026-01-02T00:00:00Z",
+                        "updatedAt": s.get("_updated", "2026-01-02T00:00:00Z"),
                     }
                     for s in rows
                 ],

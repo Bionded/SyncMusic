@@ -107,7 +107,7 @@ def test_unreachable_server_is_one_line():
     assert out.startswith("cannot reach") and len(out.strip().splitlines()) == 1
 
 
-def test_devices_sync_jobs_logs(server, tmp_path):
+def test_devices_sync_jobs_logs(server, tmp_path, all_filesystems):
     url, music = server
     _library(url, music)
     flash = tmp_path / "flash"

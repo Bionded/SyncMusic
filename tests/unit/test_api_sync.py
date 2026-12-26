@@ -211,7 +211,7 @@ async def test_first_sync_adopt_and_wipe(env, tmp_path, music, monkeypatch):
     assert not (wipe_dir / "junk").exists() and len(list(wipe_dir.rglob("*.mp3"))) == 3
 
 
-async def test_errors(env, tmp_path):
+async def test_errors(env, tmp_path, all_filesystems):
     app, c = env
     assert (await c.post("/api/v1/devices/nope/plan")).status_code == 404
     r = await c.post(

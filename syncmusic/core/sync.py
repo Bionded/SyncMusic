@@ -118,7 +118,13 @@ from syncmusic.core.plan_adjust import (
     update_signature,
     update_writes_items,
 )
-from syncmusic.core.planner import meta_hash, meta_snapshot, over_delete_threshold, reverse_changes
+from syncmusic.core.planner import (
+    meta_hash,
+    meta_snapshot,
+    over_delete_threshold,
+    reverse_changes,
+    touched_only,
+)
 from syncmusic.core.playlist_reverse import Policy, playlists_after_reverse, push_playlists
 from syncmusic.core.prepare import CAPS_HASH_VERSION, Chain, NoCache, Preparer, initial_plan_item
 from syncmusic.core.proc_templates import DEFAULT_PROCESSOR_TEMPLATES, TAG_STEP, with_tag_step
@@ -2844,7 +2850,12 @@ class SyncService:
             if t is None or t.audio_id or t.size_bytes <= 0:
                 continue
             if e.source_state != t.source_state and e.audio_id:
-                wanted.append(t)
+                # only the timestamp moved: kept as it is, the audio is not asked for. A server upgrade can touch
+                # every song at once (Navidrome 0.66 stores its times in a new format)
+                if not (
+                    touched_only(e.source_state, t.source_state) and e.meta_hash == meta_hash(t)
+                ):
+                    wanted.append(t)
             elif (
                 e.source_state == t.source_state and not e.audio_id and backfill < AUDIO_ID_BACKFILL
             ):

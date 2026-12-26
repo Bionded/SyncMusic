@@ -209,6 +209,8 @@ addStrings({
   "field.playlist_conflicts.replace": "The player's version wins",
   "field.playlist_conflicts.ignore": "The library's version wins",
   "field.playlist_conflicts.rename": "Save the player's as a copy",
+  "field.detect_changes_off": "Detect changes is off on the player",
+  "field.detect_changes_off.help": "Turn this on once you have turned off Detect changes on the R1 (Settings → Library). While it is off here, the device page strongly recommends turning it off: with it on, the player can lose its library database after a sync.",
   "field.split_genres": "Split genres",
   "field.split_genres.help": "Whether a genre like 'Rock; Pop' is filed as two genres. The R1 keeps this setting itself (Settings → Library on the player) and files the genres again its own way after unplugging: choose Off or On only together with the same setting on the player.",
   "field.split_genres.player": "Use the player's setting",

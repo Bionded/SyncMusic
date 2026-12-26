@@ -67,6 +67,9 @@ def test_running_version_and_install_type(monkeypatch, tmp_path):
     monkeypatch.delenv("SYNCMUSIC_INSTALL_TYPE")
     monkeypatch.setattr(_build, "INSTALL_TYPE", None)
     monkeypatch.delenv("SYNCMUSIC_IN_DOCKER", raising=False)
+    monkeypatch.setattr(
+        updates, "DOCKERENV", tmp_path / ".dockerenv"
+    )  # the tests may run in a container
     assert updates.install_type() == "source"
     monkeypatch.setenv("SYNCMUSIC_IN_DOCKER", "1")
     assert updates.install_type() == "docker"

@@ -120,3 +120,25 @@ async def test_entries_of_an_older_version_learn_the_identity_then_retag(env, se
     plan = await _plan(app, c, dev_id)
     (a,) = [a for a in plan["actions"] if a["ref"]["item_id"] == "s1"]
     assert a["reason"] == "tags changed in the library" and a["tags_only"]
+
+
+async def test_new_timestamps_only_keep_the_files_and_read_no_audio(env, server):
+    """A server upgrade can change every song's `updatedAt` at once (Navidrome 0.66 stores its times in a new
+    format): nothing is copied, and no song is read to find that out."""
+    app, c, mount, dev_id = env
+    server.native = True
+    server.songs["s1"]["_updated"] = "2026-01-02T00:00:00.123456789Z"
+    plan = await _plan(app, c, dev_id)
+    await _apply(app, c, plan["id"], first_sync="keep")
+    entry = manifest_io.read(mount).items["nd/s1"]
+    assert entry.audio_id and ".123456789Z" in entry.source_state
+
+    server.songs["s1"]["_updated"] = "2026-01-02T00:00:00.123Z"
+    server.last_scan = "2026-01-02T00:00:00.123Z"
+    server.download_bytes = 0
+    plan = await _plan(app, c, dev_id)
+    assert [(a["kind"], a["restamp"]) for a in plan["actions"]] == [("keep", True)]
+    await _apply(app, c, plan["id"])
+    assert server.download_bytes == 0
+    after = manifest_io.read(mount).items["nd/s1"]
+    assert ".123Z" in after.source_state and after.audio_id == entry.audio_id

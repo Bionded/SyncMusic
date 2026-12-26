@@ -83,12 +83,21 @@ PLAYER_DB_RESET_WARNING = (
     "The player's song database is missing or empty (a firmware update or a reset clears it): this sync builds "
     "it again and puts your favourites and playlists back; no favourite is removed from the library"
 )
+# SonixOS only: a reset of the player also turns its Detect changes back on
+SONIXOS_DB_RESET_WARNING = (
+    PLAYER_DB_RESET_WARNING
+    + ". A reset also turns the player's Detect changes back on: turn it off again "
+    "(Settings → Library on the player; strongly recommended)"
+)
 
 
 PLAYER_DB_DAMAGED_WARNING = (
     "The player's song database on the card is damaged ({cause}): this sync builds it again and puts your "
     "favourites and playlists back; nothing is read from it and no favourite is removed from the library. "
-    "Eject in SyncMusic and wait until it says the player can be unplugged before you unplug it"
+    "The player causes this: it keeps its old view of the card while connected and writes it back after "
+    "unplugging. SyncMusic keeps the database at a fixed size on the card, which that write-back cannot cut. "
+    "The usual trigger is the player's Detect changes (Settings → Library on the player), which rewrites it after "
+    "unplugging while its view of the card is stale - turn it off (strongly recommended)"
 )
 
 
@@ -763,6 +772,9 @@ def stage_databases(mount: Path, stage: Path) -> Path:
         for f in (name, f"{name}-journal"):
             if (d / f).is_file():
                 shutil.copyfile(d / f, stage / f)
+        if not (d / name).is_file() and (d / f"{name}{ASIDE}").is_file():
+            # an unplug between `_put`'s two renames: the old database is still there, renamed aside
+            shutil.copyfile(d / f"{name}{ASIDE}", stage / name)
     return stage
 
 
@@ -812,6 +824,8 @@ def _integrity_ok(db: Path) -> bool:
 
 
 SQLITE_MAGIC = b"SQLite format 3\0"
+PENDING_BYTE = 0x40000000  # SQLite's lock-byte page starts here
+ASIDE = ".old"  # the database a growing write moved aside (see `_put`)
 # a library.db holding none of these is another file's data (seen: the player's thumbnail database)
 LIBRARY_TABLES = frozenset(
     {"MEDIA_TABLE", "FAVOURITES", "PLAY_COUNTS", "PLAYBACK_STATE", "ORGANIZE_STATE"}
@@ -829,7 +843,17 @@ def _header_size(head: bytes) -> int | None:
     return None
 
 
-def damage_of(db: Path) -> str | None:
+def expected_on_card(manifest: Manifest | None) -> tuple[int, frozenset[str]]:
+    """What our last sync put into library.db: its number of songs (our music files on the card) and the
+    `M3U_<name>` tables of our playlists."""
+    if manifest is None:
+        return 0, frozenset()
+    songs = sum(1 for e in manifest.items.values() if e.kind is MediaKind.MUSIC and not e.orphan)
+    tables = frozenset(t for t in manifest.playlist_paths.values() if t.startswith(PLAYLIST_PREFIX))
+    return songs, tables
+
+
+def damage_of(db: Path, expect: tuple[int, frozenset[str]] = (0, frozenset())) -> str | None:
     """Why the player's library.db cannot be trusted, None when it can (or is missing / empty: a reset, not
     damage). Seen on cards: a file cut short of the size its header promises, a file whose clusters hold another
     database (the file system's entry points at the wrong data), or a malformed one. Read from a copy."""
@@ -870,6 +894,13 @@ def damage_of(db: Path) -> str | None:
                 first = con.execute("PRAGMA integrity_check(1)").fetchone()
                 if first != ("ok",):
                     return f"malformed: {first[0] if first else 'integrity check failed'}"
+                songs, playlists = expect
+                if songs and "MEDIA_TABLE" in tables:
+                    have = con.execute("SELECT COUNT(*) FROM MEDIA_TABLE").fetchone()[0]
+                    if have * 2 < songs:
+                        return f"emptied: {have} of the {songs} songs on the card"
+                if playlists and not playlists & tables:
+                    return f"emptied: none of its {len(playlists)} playlists"
             finally:
                 con.close()
         except sqlite3.Error as e:
@@ -918,36 +949,99 @@ def verify_on_card(card: Path, staged: Path) -> str | None:
     return None
 
 
-def _put(staged: Path, d: Path, name: str) -> None:
-    """Copy `staged` next to the card's database as `<name>.new`, fsync it and the folder, rename it over the
-    old one, fsync the folder again."""
-    new = d / f"{name}.new"
-    with open(staged, "rb") as src, open(new, "wb") as dst:
-        shutil.copyfileobj(src, dst, 1 << 20)
-        dst.flush()
-        os.fsync(dst.fileno())
-    _fsync_dir(d)
-    os.replace(new, d / name)
-    _fsync_dir(d)
+def pad_database(db: Path, size: int) -> None:
+    """Grow the SQLite file `db` to `size` bytes (a whole number of pages) with free pages: the new pages go onto
+    its freelist (fresh trunk pages in front of the old list) and the header's page count covers them, so
+    `integrity_check` stays clean and neither SQLite nor the player ever reads them as data."""
+    with open(db, "r+b") as f:
+        head = bytearray(f.read(100))
+        page = int.from_bytes(head[16:18], "big")
+        page = 65536 if page == 1 else page
+        pages = int.from_bytes(head[28:32], "big")
+        cur = f.seek(0, os.SEEK_END)
+        if cur != pages * page or size % page:
+            raise sqlite3.DatabaseError(
+                f"{db.name}: cannot pad ({cur} bytes, {pages} pages of {page})"
+            )
+        new = size // page
+        if new <= pages:
+            return
+        # the lock-byte page is never on a freelist; databases this big are not padded
+        if size > PENDING_BYTE:
+            raise sqlite3.DatabaseError(f"{db.name}: {size} bytes are too many to pad")
+        # leaves of one freelist trunk: what every SQLite version accepts
+        per_trunk = (page - head[20]) // 4 - 8
+        first, count = int.from_bytes(head[32:36], "big"), int.from_bytes(head[36:40], "big")
+        free = list(range(pages + 1, new + 1))
+        blocks = [free[i : i + per_trunk + 1] for i in range(0, len(free), per_trunk + 1)]
+        f.truncate(size)
+        for n, block in enumerate(blocks):
+            nxt = blocks[n + 1][0] if n + 1 < len(blocks) else first
+            trunk = nxt.to_bytes(4, "big") + (len(block) - 1).to_bytes(4, "big")
+            trunk += b"".join(p.to_bytes(4, "big") for p in block[1:])
+            f.seek((block[0] - 1) * page)
+            f.write(trunk)
+        head[28:32] = new.to_bytes(4, "big")
+        head[32:36] = blocks[0][0].to_bytes(4, "big")
+        head[36:40] = (count + len(free)).to_bytes(4, "big")
+        f.seek(0)
+        f.write(head)
 
 
-# databases SonixOS keeps open while the card is exported (with radio.db and `thumbnails`, which we never write):
-# replacing one by rename frees its directory slot and clusters while the player still writes to them after
-# unplugging, so these are overwritten in place (same entry, same first clusters)
-HELD_OPEN = frozenset({"podcast.db"})
+def _stable_size(staged: int, card: int) -> int:
+    """The size a database is written at: the card file's own size when the new content fits (never shrunk),
+    else the content plus a half, rounded up to whole MiB: room to grow, as a write that changes the size is the
+    one a player with a stale view can still cut."""
+    if staged <= card:
+        return card
+    return -(-(staged + staged // 2) // (1 << 20)) * (1 << 20)
 
 
-def _put_in_place(staged: Path, d: Path, name: str) -> None:
-    """Overwrite the card's database with `staged` in place and fsync it (for HELD_OPEN databases)."""
-    target = d / name
-    if not target.is_file():
-        _put(staged, d, name)
-        return
-    with open(staged, "rb") as src, open(target, "r+b") as dst:
-        shutil.copyfileobj(src, dst, 1 << 20)
+def padded_copy(staged: Path, card: Path) -> Path:
+    """`staged` padded to the size it is written at onto the card (`<name>.padded` next to it)."""
+    out = staged.with_name(staged.name + ".padded")
+    shutil.copyfile(staged, out)
+    have = card.stat().st_size if card.is_file() else 0
+    size = _stable_size(staged.stat().st_size, have)
+    try:
+        pad_database(out, size)
+    except sqlite3.DatabaseError as e:  # a card file that is no whole number of pages: unpadded
+        log.info("%s: not padded: %s", card, e)
+        shutil.copyfile(staged, out)
+    return out
+
+
+def _overwrite(src: Path, target: Path) -> None:
+    """Write `src` over `target` in place (same directory entry, same first cluster) and fsync it."""
+    with open(src, "rb") as s, open(target, "r+b") as dst:
+        shutil.copyfileobj(s, dst, 1 << 20)
         dst.truncate()
         dst.flush()
         os.fsync(dst.fileno())
+
+
+def _put(staged: Path, d: Path, name: str) -> None:
+    """Put the (padded) database `staged` onto the card so that a player holding a stale view of the card cannot
+    cut it: SonixOS keeps the card mounted while it is exported and, after unplugging, writes its old directory
+    entry and allocation back - the old size and clusters. When `staged` has the card file's size it is written
+    in place: entry, first cluster, clusters and size stay the same, so the stale write-back changes nothing. When
+    it is bigger (the first sync onto the player's own small database, a library that grew past the padding), the
+    old file is renamed aside to `<name>.old` (same directory slot: the player's stale entry lands on it), the new
+    one is written as `<name>.tmp` in a slot the player never knew, fsynced and renamed to `<name>`."""
+    target = d / name
+    if target.is_file() and target.stat().st_size == staged.stat().st_size:
+        _overwrite(staged, target)
+        _fsync_dir(d)
+        return
+    tmp = d / f"{name}.tmp"
+    with open(staged, "rb") as src, open(tmp, "wb") as dst:
+        shutil.copyfileobj(src, dst, 1 << 20)
+        dst.flush()
+        os.fsync(dst.fileno())
+    _fsync_dir(d)
+    if target.is_file():
+        os.replace(target, d / f"{name}{ASIDE}")
+    os.replace(tmp, target)
     _fsync_dir(d)
 
 
@@ -963,11 +1057,13 @@ def _forces_write(d: Path, name: str) -> bool:
 
 def publish_databases(mount: Path, stage: Path) -> list[str]:
     """Put the staged databases onto the card: one whose content equals the card's (and has no journal there) is
-    not written at all; a changed one is checked (integrity_check), copied next to the old one as `<name>.new`,
-    fsynced and renamed over it (HELD_OPEN ones are overwritten in place), then its journal goes; the volume is flushed and every written database is read
+    not written at all; a changed one is checked (integrity_check), padded with free pages to the size it is
+    written at (`padded_copy`: the card file's size when it fits) and put there by `_put` (in place at the same
+    size, else renamed aside), then its journal goes; the volume is flushed and every written database is read
     back from the card and checked (bytes, header size, integrity_check) - written again once when it fails.
-    A crash at any point leaves either the old or the new database complete. Returns the names written; raises sqlite3.DatabaseError when a staged database is corrupt
-    (the card keeps the old ones)."""
+    A crash leaves the old database, the new one, or the old one as `<name>.old` (`ensure_databases` takes it
+    back). Returns the names written; raises sqlite3.DatabaseError when a staged database is corrupt (the card
+    keeps the old ones)."""
     d = mount / DB_DIR
     d.mkdir(exist_ok=True)
     todo: list[str] = []
@@ -982,10 +1078,14 @@ def publish_databases(mount: Path, stage: Path) -> list[str]:
                 f"the new {name} failed its integrity check; the card keeps the old one"
             )
         todo.append(name)
+    padded: dict[str, Path] = {}
     for name in todo:
-        (_put_in_place if name in HELD_OPEN else _put)(stage / name, d, name)
+        padded[name] = padded_copy(stage / name, d / name)
+        _put(padded[name], d, name)
         for x in ("journal", "wal", "shm"):
             (d / f"{name}-{x}").unlink(missing_ok=True)  # also the player's stale empty journal
+        # what older versions left after an interrupted write
+        (d / f"{name}.new").unlink(missing_ok=True)
         _fsync_dir(d)
     # `thumbnails` (the player's cover cache, keyed by path, size and mtime: a stale entry just misses) stays:
     # SonixOS holds it open while the card is exported and writes it back after unplugging; deleting it frees a
@@ -998,14 +1098,14 @@ def publish_databases(mount: Path, stage: Path) -> list[str]:
         except OSError as e:
             log.warning("%s: flush after writing the databases failed: %s", mount, e)
     for name in todo:
-        problem = verify_on_card(d / name, stage / name)
+        problem = verify_on_card(d / name, padded[name])
         if problem is not None:  # once more, then give up: the job reports it, never "written"
             log.warning(
                 "%s/%s on the card failed its check (%s): written again", DB_DIR, name, problem
             )
-            (_put_in_place if name in HELD_OPEN else _put)(stage / name, d, name)
+            _put(padded[name], d, name)
             syncfs(mount)
-            if (problem := verify_on_card(d / name, stage / name)) is not None:
+            if (problem := verify_on_card(d / name, padded[name])) is not None:
                 raise OSError(f"{name} on the card failed its check after writing: {problem}")
     return todo
 
@@ -1040,7 +1140,14 @@ def clear_index(
     for name in INDEX_FILES:
         if name in keep:
             continue
-        for f in (name, f"{name}-journal", f"{name}-wal", f"{name}-shm"):
+        for f in (
+            name,
+            f"{name}-journal",
+            f"{name}-wal",
+            f"{name}-shm",
+            f"{name}{ASIDE}",
+            f"{name}.tmp",
+        ):
             (d / f).unlink(missing_ok=True)
     d.mkdir(exist_ok=True)
     for name in SCHEMAS:
@@ -1078,6 +1185,9 @@ class HibySettings(BaseModel):
     # the player's Split genres: "player" files genres the way the card's library.db says (the player's own
     # setting); "off"/"on" write that choice, which only lasts if the player is set the same way
     split_genres: Literal["player", "off", "on"] = "player"
+    # the user confirmed that the player's Detect changes is off (a setting on the player's own flash that
+    # SyncMusic cannot change); until then the device page recommends turning it off
+    detect_changes_off: bool = False
     genre_separators: list[Literal["semicolon", "slash", "ampersand", "comma", "plus"]] = [
         "semicolon",
         "slash",
@@ -1477,6 +1587,7 @@ class Hiby(FileDeviceMixin, Device):
         backup = self._backup_dir() / f"full-{dt.datetime.now(dt.UTC):%Y%m%dT%H%M%S%fZ}"
         d = self._db_dir or self.mount / DB_DIR
         kept = self._kept_databases(s)
+        expect = expected_on_card(s.manifest)  # what the card's library.db held after our last sync
 
         def drop_journals() -> None:
             backup.mkdir(parents=True, exist_ok=True)
@@ -1491,7 +1602,7 @@ class Hiby(FileDeviceMixin, Device):
                         f.unlink()
 
         def work() -> _Fresh:
-            if (cause := damage_of(d / "library.db")) is not None:
+            if (cause := damage_of(d / "library.db", expect)) is not None:
                 # nothing of a damaged library.db is taken over: hearts, plays and playlists come from the
                 # libraries and the plan (the reverse sync read nothing from it either)
                 log.warning(
@@ -1515,7 +1626,7 @@ class Hiby(FileDeviceMixin, Device):
         try:
             await asyncio.to_thread(drop_journals)
             if (
-                await asyncio.to_thread(damage_of, d / "library.db") is None
+                await asyncio.to_thread(damage_of, d / "library.db", expect) is None
                 and await asyncio.to_thread(_healthy, d / "library.db")
                 and (
                     note := await self._write_hearts(s.data.get("library_starred") or {}, manifest)
@@ -1742,7 +1853,8 @@ class Hiby(FileDeviceMixin, Device):
         rules = self._rules()
 
         def work() -> DeviceFeedback:
-            if damage_of(self.mount / DB_DIR / "library.db") is not None:
+            expect = expected_on_card(manifest)
+            if damage_of(self.mount / DB_DIR / "library.db", expect) is not None:
                 # a damaged library.db's rows (if any are readable) are no listening data: a cut-short
                 # PLAY_COUNTS looks like reset counters, a lost FAVOURITES table like every heart removed.
                 # Nothing is sent; feedback_warnings names the damage and the commit rebuilds it.
@@ -1765,15 +1877,17 @@ class Hiby(FileDeviceMixin, Device):
 
     async def feedback_warnings(self) -> list[str]:
         """The player's library.db is gone or holds no songs while the card has files of ours: a firmware update
-        (or a reset) wiped it; or it is damaged (`damage_of`: cut short, another file's data, malformed). The next
-        sync builds it again and writes the library's favourites and playlists back."""
+        (or a reset) wiped it; or it is damaged (`damage_of`: cut short, another file's data, malformed, or emptied:
+        far fewer songs than our files on the card, none of our playlists). The next sync builds it again and writes
+        the library's favourites and playlists back."""
+        expect = expected_on_card(await self.read_manifest())
 
         def work() -> list[str]:
             manifest_file = self.mount / ".syncmusic"
             db = (self._db_dir or self.mount / DB_DIR) / "library.db"
             if not manifest_file.exists():
                 return []
-            if (cause := damage_of(db)) is not None:
+            if (cause := damage_of(db, expect)) is not None:
                 log.warning(
                     "%s: the player's library.db is damaged (%s): rebuilt in full", self.id, cause
                 )
@@ -1782,7 +1896,7 @@ class Hiby(FileDeviceMixin, Device):
                 songs = _query(db, "SELECT COUNT(*) FROM MEDIA_TABLE")[0][0] if db.is_file() else 0
             except (sqlite3.Error, IndexError):
                 songs = 0
-            return [] if songs else [PLAYER_DB_RESET_WARNING]
+            return [] if songs else [SONIXOS_DB_RESET_WARNING]
 
         return await asyncio.to_thread(work)
 

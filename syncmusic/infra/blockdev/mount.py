@@ -218,12 +218,15 @@ async def run_cmd_raw(
     """Run a command (as root when `priv`), return stdout bytes; BlockdevError with stderr on failure."""
     argv = privileged(cmd) if priv else cmd
     log.debug("run: %s", " ".join(argv))
-    proc = await asyncio.create_subprocess_exec(
-        *argv,
-        stdin=asyncio.subprocess.PIPE if input is not None else asyncio.subprocess.DEVNULL,
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE,
-    )
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            *argv,
+            stdin=asyncio.subprocess.PIPE if input is not None else asyncio.subprocess.DEVNULL,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+    except FileNotFoundError:  # no sudo (a container without it) or the tool itself is missing
+        raise BlockdevError(f"{argv[0]} is not installed: cannot run {cmd[0]}") from None
     try:
         out, err = await asyncio.wait_for(proc.communicate(input), timeout_s)
     except TimeoutError:

@@ -10,8 +10,9 @@ import { html, when, bytes } from "../dom.js";
 import { t, addStrings } from "../i18n.js";
 import { get, post, patch } from "../api.js";
 import { badge, toast, confirm, suggestionBox, problemBox } from "../ui.js";
-import { etaText, writeSpeed, deviceIcon, isCheck, hibyReboot, ejectedText } from "./common.js";
+import { etaText, writeSpeed, deviceIcon, isCheck, hibyReboot, ejectedText, detectWarning } from "./common.js";
 import { icon } from "../icons.js";
+import { DOCS_BASE } from "../help.js";
 import { feedbackLine } from "./feedback.js";
 
 let libNames = {}; // library id → name for the "waiting for <library>" line
@@ -320,7 +321,7 @@ function finished(job, report, kind, info) {
       ${fails.length ? html`<div class="job-fails"><h3>${t("prog.failed_files")}</h3>${fails.map((f) => html`<div class="job-fail" data-failure>
         <b>${f.item || f.title || f.ref || ""}</b><span>${f.step ? html`<span class="muted">${t("prog.step")}</span> ${f.step} · ` : ""}${f.error || f.message || ""}</span>
         ${f.path || f.ref ? html`<small class="muted mono">${[f.ref, f.path].filter(Boolean).join(" → ")}</small>` : ""}</div>`)}</div>` : ""}
-      ${(report?.warnings || []).map((w) => html`<div class="callout" data-report-warning>${w}</div>`)}
+      ${(report?.warnings || []).map((w) => html`<div class="callout" data-report-warning>${detectWarning(w, DOCS_BASE)}</div>`)}
       ${status === "succeeded" || status === "partial" ? (["sync", "update", "wipe", "format"].includes(kind) ? hibyReboot(cfg.type) : "") : ""}
       ${report?.suggest_gentle && !cfg.sync?.gentle_write ? suggestionBox({
         iconName: "shield", message: t("prog.gentle"), attrs: html`data-suggest-gentle`,

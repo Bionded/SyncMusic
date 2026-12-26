@@ -147,7 +147,9 @@ async def test_dirty_volume_reported_as_409_event_and_device_error(env, monkeypa
     assert next(d for d in devices if d["id"] == "zorvex")["error"] is None
 
 
-async def test_format_does_not_mount_the_old_file_system(env, monkeypatch, tmp_path):
+async def test_format_does_not_mount_the_old_file_system(
+    env, monkeypatch, tmp_path, all_filesystems
+):
     app, c = env
     calls: list[tuple] = []
 

@@ -1940,3 +1940,6 @@ table.pc-video td:nth-child(3) { overflow-wrap: anywhere; }
 .unit-in > input { padding-right: 52px; }
 .unit-in > .unit { position: absolute; right: 12px; top: 50%; transform: translateY(-50%); color: var(--tx3, var(--tx2)); font-size: 13px; pointer-events: none; }
 .field label .help-tip, .field legend .help-tip, .checkrow .help-tip { margin-left: 6px; }
+/* the SonixOS "turn off Detect changes" recommendation above the device overview */
+.dev-detect { margin-bottom: 16px; }
+.plan-warn.dev-detect { margin-bottom: 0; }

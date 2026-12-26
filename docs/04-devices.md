@@ -61,12 +61,22 @@ plan as *no longer synced*, with the usual confirmation for many removals.
   resume positions; its settings stay. **Format** creates a new exFAT (or FAT32 / NTFS) file system on the whole
   player. The firmware is never touched.
 - Before each change to the player's databases SyncMusic keeps a copy under `<cache>/device-backups/`.
-- The player's databases are built on the computer and copied onto the player only when their content changed, by
-  writing a new file and renaming it over the old one, so an unplug never leaves a half-written database behind. An
+- The player's databases are built on the computer and copied onto the player only when their content changed. An
   update with nothing new writes nothing to the player. After writing, SyncMusic reads the database back from the
   card and checks it before the sync reports it written.
-- **Damaged song database:** if the player's library database comes back damaged (cut short, or holding another
-  file's data, so the player shows an empty library), the device page says so. Nothing is read back from it (no
+- **Why the databases keep a fixed size:** the R1 keeps the card mounted while it is connected over USB and, after
+  unplugging, writes its old view of the card back, which cut a newly written, bigger database back to its old
+  size (the player then showed no database). Rebooting the player right after unplugging does not prevent this.
+  So SyncMusic writes the databases in place and never changes their size: they are padded with free space (about
+  half again their content, so the player's library database on the card can be larger than its content) and only
+  grow when the library outgrows that. The first sync onto a player, and a library that grows past the padding,
+  still has to make the file bigger; if the player cuts that write, the next connection finds it and writes it
+  again.
+- **Turn off the player's Detect changes** (strongly recommended, otherwise the player can lose its library
+  database after a sync): see [Turn off Detect changes](#turn-off-detect-changes).
+- **Damaged song database:** if the player's library database comes back damaged (cut short, holding another
+  file's data, or emptied: far fewer songs than SyncMusic put on the player, or none of its playlists, so the
+  player shows an empty library or "no database"), the device page says so. Nothing is read back from it (no
   favourite is removed from your library), and the next sync builds it again with your favourites and playlists.
   Playlists you made only on the player and never synced back are lost with it.
 - **Eject before unplugging**, and after unplugging let the R1 finish updating its library before you connect it
@@ -77,11 +87,11 @@ plan as *no longer synced*, with the usual confirmation for many removals.
 ### Tips for the HiBy R1
 The device page shows these as *Tips for this player* (Overview tab; close the card to keep it collapsed).
 - **Eject** in SyncMusic before unplugging. After unplugging, let the R1 finish updating its library before you
-  connect it again or switch it off - this protects its library database.
+  connect it again or switch it off.
 - If new music does not show after a sync, **reboot the player** (the *Last full sync* card shows this hint after
   every sync, so the tips card does not repeat it).
-- **Detect changes** (on the R1: *Settings → Library*) can be off when only SyncMusic fills the player: it starts
-  faster and does not rewrite its database. Keep it on if you also copy files by hand. SyncMusic cannot change it.
+- **Turn off Detect changes** (*Settings → Library* on the R1): strongly recommended, see
+  [Turn off Detect changes](#turn-off-detect-changes).
 - **Split genres**, **Split artists** and **Join albums** are settings of the player (*Settings → Library*).
   *Device settings → Player library → Split genres* follows the player by default and can be set to **Off** or **On** (with the
   separators: `;` `/` `&` `,` `+` and a live example), but the R1 files its genres again its own way after
@@ -89,6 +99,27 @@ The device page shows these as *Tips for this player* (Overview tab; close the c
 - **exFAT** is the recommended file system for big cards. If the player or the computer reports file system errors,
   run **Repair** on the device page.
 - Do not let the computer's own automounter (or a file manager window) open the player while SyncMusic uses it.
+
+### Turn off Detect changes
+**Strongly recommended: turn off *Detect changes* on the R1 (*Settings → Library → Detect changes*), otherwise the
+player can lose its library database after a sync.**
+
+- **Why:** with Detect changes on, the R1 rescans its library every time the card comes back - right after the USB
+  connection ends and a few seconds after every boot - and reads and rewrites rows of its library database while
+  it still has its old view of the card. That is the most likely cause of a player that shows an empty library or
+  "no database" after a sync (see [Damaged song database](06-troubleshooting.md#hiby-r1-empty-library-or-no-database-after-a-sync)).
+- **Why you can do without it:** SyncMusic builds the player's complete library index itself at every sync, so new
+  tracks, playlists and favourites show without the player's rescan.
+- **What changes for you:** files you copy, change or delete on the card outside SyncMusic are noticed only after
+  you start a rescan on the player yourself. Music synced by SyncMusic is not affected.
+- **SyncMusic cannot change this setting:** it is kept in the player's own memory, not on the card. Detect changes is
+  off by default, but SonixOS switches it on by itself at boot when it was never set and the library
+  is not empty, so most players have it on. A reset of the player can switch it on again.
+- **In SyncMusic:** the device page shows the recommendation (also the plan before the first sync) until you
+  press **I turned it off**. That choice is kept per player under *Device settings → Player library → Detect
+  changes is off on the player*; switch it off to see the recommendation again. Switching the player to another
+  firmware and back shows it again too. A damaged or reset player database warning names Detect changes and
+  links here.
 
 ## HiBy R1 (Compás)
 - **The R1 with the Compás firmware**, connected as **USB storage** (choose *Storage* on the player when you plug it

@@ -2,7 +2,8 @@
 import { local, session } from "../storage.js";
 import { t, addStrings } from "../i18n.js";
 import { html, bytes } from "../dom.js";
-import { badge, toast } from "../ui.js";
+import { badge, toast, problemBox } from "../ui.js";
+import { get, patch } from "../api.js";
 import { goFrom } from "../router.js";
 import { typeIcon } from "../icons.js";
 
@@ -13,12 +14,18 @@ addStrings({
   "beta.android": "Android players over MTP are in beta: unlock the player and allow file transfer, and report problems.",
   "beta.jellyfin": "Jellyfin libraries are in beta: movies and episodes go to the player, nothing is sent back.",
   "hiby.reboot": "Reboot the player after unplugging to see the changes (SonixOS keeps an old view of the card until a reboot).",
+  "detect.head": "Turn off Detect changes on the player",
+  "detect.text": "On the R1: Settings → Library → Detect changes. Strongly recommended: with it on, the player can lose its library database after a sync. SyncMusic adds new tracks to the player's library itself; files you change on the card outside SyncMusic then show only after a rescan on the player. SyncMusic cannot change this setting.",
+  "detect.done": "I turned it off",
+  "detect.done_toast": "Noted for {name}: the recommendation is hidden. Device settings → Player library brings it back.",
+  "detect.more": "Why?",
+  "detect.link": "Turn off Detect changes",
   "tips.head": "Tips for this player",
   "tips.more": "Read more",
   "tips.link": "Tips for this player",
   "tips.link_sub": "Recommended habits and player settings, on the Overview tab",
-  "tips.hiby.eject": "Eject in SyncMusic before unplugging. After unplugging, let the R1 finish updating its library before you connect it again or switch it off - this protects its library database.",
-  "tips.hiby.detect": "Detect changes (on the R1: Settings → Library) can be off when only SyncMusic fills the player: it starts faster and does not rewrite its database. Keep it on if you also copy files by hand. SyncMusic cannot change this setting.",
+  "tips.hiby.eject": "Eject in SyncMusic before unplugging. After unplugging, let the R1 finish updating its library before you connect it again or switch it off.",
+  "tips.hiby.detect": "Turn off Detect changes (on the R1: Settings → Library): strongly recommended, otherwise the player can lose its library database after a sync. SyncMusic adds new tracks to the player's library itself; files you change on the card by hand show after a rescan on the player.",
   "tips.hiby.split": "Split genres, Split artists and Join albums are settings of the player (Settings → Library). Device settings → Player library → Split genres follows the player by default; if you set it to Off or On, choose the same on the R1 - the sync report warns while the two differ.",
   "tips.hiby.fs": "exFAT is the recommended file system for big cards. If the player or the computer reports file system errors, run Repair on this page.",
   "tips.hiby.automount": "Do not let the computer's own automounter open the player while SyncMusic uses it (a file manager window counts too).",
@@ -204,6 +211,36 @@ export function suggestText(r) {
 
 // HiBy: SonixOS keeps its databases open over USB and shows a stale card until it is rebooted
 export const hibyReboot = (type) => (type === "hiby" ? html`<div class="callout" data-hiby-reboot>${t("hiby.reboot")}</div>` : "");
+
+// SonixOS: the player's own Detect changes rewrites library.db after unplugging while its view of the card is
+// stale, so turning it off is strongly recommended until the user says it is off (device setting
+// `detect_changes_off`, dropped by a firmware switch, so it shows again on the way back)
+export const DETECT_DOCS = "04-devices.md#turn-off-detect-changes";
+export const needsDetectOff = (cfg) => cfg?.type === "hiby" && !cfg.settings?.detect_changes_off;
+
+/** The warning card "Turn off Detect changes" with its dismiss button (data-action="detectChangesOff"). */
+export function detectChangesCard(cfg, docsBase, wrap = "card dev-card") {
+  if (!needsDetectOff(cfg)) return "";
+  return html`<div class="${wrap} dev-detect" id="detectChanges" data-detect-changes>${problemBox({
+    kind: "warn", title: t("detect.head"),
+    message: html`${t("detect.text")} <a href="${docsBase}${DETECT_DOCS}" target="_blank" rel="noopener">${t("detect.more")}</a>`,
+    action: html`<button type="button" class="btn small" data-action="detectChangesOff">${t("detect.done")}</button>`,
+  })}</div>`;
+}
+
+/** A report or plan warning that names Detect changes, with a link to the recommendation. */
+export function detectWarning(w, docsBase) {
+  if (!String(w).includes("Detect changes")) return w;
+  return html`${w} <a href="${docsBase}${DETECT_DOCS}" target="_blank" rel="noopener" data-detect-link>${t("detect.link")}</a>`;
+}
+
+/** Remember that the player's Detect changes is off (keeps the device's other settings). */
+export async function detectChangesOff(cfg) {
+  const { config } = await get(`/devices/${encodeURIComponent(cfg.id)}`);
+  const saved = await patch(`/devices/${encodeURIComponent(cfg.id)}`, { settings: { ...config.settings, detect_changes_off: true } });
+  toast(t("detect.done_toast", { name: cfg.name }), "ok");
+  return saved;
+}
 
 // Tips per device type: short advice shown on the device page; DEVICE_TIPS lists each type's i18n keys
 // (`tips.<type>.<key>`) and the docs section they come from. Add a type here to give it a card.

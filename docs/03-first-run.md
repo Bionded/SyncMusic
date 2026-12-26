@@ -12,6 +12,7 @@ Update now, Eject …).
 *Libraries → Add* (or the wizard's first step). Choose the type and fill in its connection:
 
 - **Navidrome / Subsonic**: the server address (e.g. `http://navidrome.local:4533`), user name and password.
+  Tested with Navidrome 0.64.2 to 0.66.0.
 - **Audiobookshelf**: the server address and an **API token** (Audiobookshelf → Settings → Users → your user → API
   token).
 - **Jellyfin** (beta, video only): the server address (e.g. `http://jellyfin.local:8096`), your user name and

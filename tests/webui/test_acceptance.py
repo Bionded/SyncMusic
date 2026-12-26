@@ -152,8 +152,8 @@ def test_phone_width_web_flow_and_webhook(web_server, chrome, webhook, tmp_path)
     assert page.errors == []
 
 
-def test_cli_flow(cli_server, tmp_path):  # noqa: F811
-    _cli_flow(cli_server, tmp_path)
+def test_cli_flow(cli_server, tmp_path, all_filesystems):  # noqa: F811
+    _cli_flow(cli_server, tmp_path, all_filesystems)
 
 
 def test_desktop_window_close(display, tmp_path):  # noqa: F811

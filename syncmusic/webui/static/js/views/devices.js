@@ -11,7 +11,7 @@ import { schemaForm, FormError } from "../forms.js";
 import { go, goFrom } from "../router.js";
 import { refreshSidebar } from "../sidebar.js";
 import { downloadSdtool } from "../sdtool.js";
-import { deviceIcon, deviceState, dbSizeLine, dbSizeBar, etaText, isCheck, thumb, duration, hibyReboot, ejectedText, betaBadge, compasAlphaNote, openJob, deviceTips, hasTips } from "./common.js";
+import { deviceIcon, deviceState, dbSizeLine, dbSizeBar, etaText, isCheck, thumb, duration, hibyReboot, ejectedText, betaBadge, compasAlphaNote, openJob, deviceTips, hasTips, detectChangesCard, detectWarning, detectChangesOff } from "./common.js";
 import { icon, typeIcon, typeLabel } from "../icons.js";
 import { rulesTab, rulesActions, rulesMounted } from "./rules.js";
 import { processorsTab, processorActions, refreshLint } from "./processors.js";
@@ -895,6 +895,7 @@ async function renderOverview(ctx) {
     : html`<a class="btn primary" href="#/devices/${id}/plan" data-cap-sync>${t("dev.sync")}</a>`;
   return html`${cfg.registration_pending ? html`<div class="callout" data-setup-pending style="margin-bottom:16px">${t("dev.setup_pending")} <a href="#/devices/register?client=${id}">${t("devs.finish_setup")}</a></div>`
     : libs.length ? "" : html`<div class="callout" data-no-libraries style="margin-bottom:16px">${t("dev.no_libraries")} <a href="#/devices/${id}/rules">${t("dev.attach")}</a></div>`}
+    ${detectChangesCard(cfg, DOCS_BASE, "")}
     <section class="card dev-cap" aria-labelledby="hCap"><div class="dev-cap-head"><h2 id="hCap">${t("dev.capacity_head")}</h2>
       ${space && !space.unknown ? html`<span class="dev-cap-line" data-cap-line>${t("dev.capacity", { used: bytes(space.used), free: bytes(space.free), capacity: bytes(space.capacity) })}</span>` : ""}</div>
       ${storage(space, spaceError, idle, connected, sync)}</section>
@@ -1071,7 +1072,7 @@ function lastSyncCard(ctx, r) {
     <div class="muted" data-last-when>${facts}</div>
     <div class="count-tiles">${tiles.map(([v, l]) => html`<div class="count-tile"><b>${v}</b><small>${l}</small></div>`)}</div>
     ${note ? html`<div class="dev-card-note" data-last-note>${note}</div>` : ""}
-    ${(r.warnings || []).map((w) => html`<div class="callout" data-report-warning>${w}</div>`)}
+    ${(r.warnings || []).map((w) => html`<div class="callout" data-report-warning>${detectWarning(w, DOCS_BASE)}</div>`)}
     ${r.status === "succeeded" || r.status === "partial" ? hibyReboot(cfg.type) : ""}
     ${r.suggest_gentle && r.status === "failed" && !cfg.sync?.gentle_write ? suggestionBox({
       iconName: "shield", message: html`<b>${t("dev.gentle_why")}</b> ${t("dev.gentle_help")}`, attrs: html`data-suggest-gentle`,
@@ -1086,7 +1087,7 @@ export function reportSummary(r) {
       <b>${when(r.finished_at || r.started_at)}</b><span>${r.kind === "update" ? html`${badge("neutral", t("dev.update_kind"))} ` : ""}${badge((r.warnings || []).length && r.status === "succeeded" ? "warn" : STATUS_BADGE[r.status] || "neutral", r.status)}</span></div>
     ${counts ? html`<div class="muted" style="margin-top:6px">${counts}${r.bytes_written ? ` · ${bytes(r.bytes_written)}` : ""}</div>` : ""}
     ${r.message ? html`<div style="margin-top:6px;overflow-wrap:anywhere">${r.message}</div>` : ""}
-    ${(r.warnings || []).map((w) => html`<div class="callout" data-report-warning style="margin-top:6px;overflow-wrap:anywhere">${w}</div>`)}
+    ${(r.warnings || []).map((w) => html`<div class="callout" data-report-warning style="margin-top:6px;overflow-wrap:anywhere">${detectWarning(w, DOCS_BASE)}</div>`)}
     ${r.job_id ? html`<a class="btn small" style="margin-top:6px" data-report-log href="#/logs?${new URLSearchParams({ job: r.job_id, level: "DEBUG" })}">${t("dev.report_log")}</a>` : ""}
     ${(r.failures || []).length ? html`<details style="margin-top:6px"><summary>${t("dev.failures", { n: r.failures.length })}</summary>
       <ul>${r.failures.map((f) => html`<li data-failure><b>${f.item || f.title || f.ref || ""}</b>${f.step ? html` · ${f.step}` : ""}: ${f.error || f.message || JSON.stringify(f)}
@@ -1108,7 +1109,7 @@ function reverseSupport(type, libraries, libTypes, attachedIds) {
 const TYPE_CARD = {
   ipod: ["time_sync", "timezone"],
   rockbox: ["playlist_dir", "play_min_fraction", "play_min_seconds", "keep_rotated"],
-  hiby: ["split_genres", "genre_separators"],
+  hiby: ["split_genres", "genre_separators", "detect_changes_off"],
   ftp: ["host", "port", "username", "password", "base_path", "passive", "tls", "timeout_s", "quota_gb"],
 };
 // a type's own i18n name for a shared field name
@@ -1475,7 +1476,7 @@ function historyRow(ctx, r, open, show = "all") {
       <span class="hist-chev">${icon("down", { size: 16 })}</span></summary>
     <div class="hist-body">
       ${items.map((f) => html`<div class="hist-fail" data-failure><b>${f.track}</b>${f.step ? html`<span><span class="muted">${t("hist.step")}</span> ${f.step}</span>` : html`<span></span>`}<span>${f.error}</span></div>`)}
-      ${(r.warnings || []).map((w) => html`<div class="callout" data-report-warning>${w}</div>`)}
+      ${(r.warnings || []).map((w) => html`<div class="callout" data-report-warning>${detectWarning(w, DOCS_BASE)}</div>`)}
       ${acts.length ? html`<div class="hist-activity" data-hist-activity><b>${t("hist.activity")}</b>${activityList(acts)}</div>` : ""}
       ${(r.playlists_removed || []).length ? html`<p class="muted" data-pl-removed>${t("hist.pl_removed", { n: r.playlists_removed.length, names: r.playlists_removed.join(", ") })}</p>` : ""}
       ${r.reverse && (reverseParts(r.reverse).length || r.reverse.failed || (r.reverse.errors || []).length) ? html`<div class="hist-back" data-hist-back>
@@ -1740,6 +1741,12 @@ export const actions = {
   },
   ...pickerActions, // the flash drive's base folder
   gentleOn: (el, ctx) => progressActions.gentleOn(el, ctx),
+  async detectChangesOff(el, ctx) { // the user turned the player's Detect changes off
+    el.disabled = true;
+    try { ctx.state.cfg = await detectChangesOff(ctx.state.cfg); }
+    catch (e) { el.disabled = false; toast(e.message, "error"); return; }
+    ctx.rerender();
+  },
   async heldUnstars(el, ctx) { // favourites a suspected database reset held back: removed on purpose after all
     const { cfg } = ctx.state, n = Number(el.dataset.n);
     if (!(await confirm({ title: t("dev.held_title", { n }), message: t("dev.held_confirm", { name: cfg.name }), ok: t("dev.held_send"), danger: true }))) return;

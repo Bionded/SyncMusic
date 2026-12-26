@@ -62,6 +62,9 @@ def running_version() -> str:
     return f"{__version__}-{_build.BUILD_NUMBER}" if _build.BUILD_NUMBER else __version__
 
 
+DOCKERENV = Path("/.dockerenv")  # Docker creates it in every container
+
+
 def install_type() -> str:
     """How this copy was installed: desktop or standalone (the single-file binaries), service (the web binary as the
     systemd service of `syncmusic --install`, marked in its unit), docker, or source (a checkout, a venv install)."""
@@ -75,7 +78,7 @@ def install_type() -> str:
         return os.environ["SYNCMUSIC_INSTALL_TYPE"]
     if _build.INSTALL_TYPE:
         return _build.INSTALL_TYPE
-    if Path("/.dockerenv").exists() or os.environ.get("SYNCMUSIC_IN_DOCKER"):
+    if DOCKERENV.exists() or os.environ.get("SYNCMUSIC_IN_DOCKER"):
         return "docker"
     return "source"
 

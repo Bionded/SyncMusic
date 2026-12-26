@@ -21,7 +21,7 @@ def _body(name: str, **settings):
     }
 
 
-async def test_register_sync_and_read_an_ftp_device(env):
+async def test_register_sync_and_read_an_ftp_device(env, all_filesystems):
     app, c = env
     folder, body = _body("Home NAS", username="sd", password="secret")
     r = await c.post("/api/v1/devices/register", json=body)

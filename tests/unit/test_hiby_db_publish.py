@@ -31,14 +31,15 @@ async def test_second_commit_with_nothing_new_writes_nothing(tmp_path):
     assert [r[2] for r in _rows(dev, "Mix")] == ["Етюд"]
 
 
-async def test_a_change_replaces_the_db_by_rename(tmp_path):
+async def test_a_change_is_written_in_place_at_the_card_size(tmp_path):
     dev = _dev(tmp_path)
     manifest = await _sync(dev, tmp_path, ["Прелюдія"], {"Mix": ["Прелюдія"]})
-    ino = os.stat(dev.mount / ".local" / "library.db").st_ino
+    card = dev.mount / ".local" / "library.db"
+    before = (card.stat().st_ino, card.stat().st_size, card.stat().st_mtime_ns)
     await _sync(dev, tmp_path, ["Прелюдія", "Етюд"], {"Mix": ["Етюд", "Прелюдія"]}, old=manifest)
-    assert (
-        os.stat(dev.mount / ".local" / "library.db").st_ino != ino
-    )  # a new file, not an in-place write
+    after = (card.stat().st_ino, card.stat().st_size, card.stat().st_mtime_ns)
+    # the same file at the same size, written
+    assert after[:2] == before[:2] and after[2] != before[2]
     assert [r[2] for r in _rows(dev, "Mix")] == ["Етюд", "Прелюдія"]
 
 
@@ -58,28 +59,42 @@ async def test_no_sqlite_connection_is_opened_on_the_card(tmp_path, monkeypatch)
     assert not [p for p in opened if card in p]
 
 
-def test_crash_before_rename_keeps_the_old_db(tmp_path, monkeypatch):
+@pytest.mark.parametrize("fail_at", [1, 2])
+def test_crash_while_growing_keeps_the_old_db(tmp_path, monkeypatch, fail_at):
+    """An unplug before the first rename leaves library.db as it was; between the two renames the old one is
+    taken back from `library.db.old`."""
     dev = _dev(tmp_path)
     d = dev.mount / ".local"
     old = (d / "library.db").read_bytes()
     stage = stage_databases(dev.mount, tmp_path / "stage")
     con = sqlite3.connect(stage / "library.db")
-    con.execute("INSERT INTO PLAY_COUNTS(path, plays, last_played) VALUES ('a', 1, 1)")
+    con.executemany(
+        "INSERT INTO PLAY_COUNTS(path, plays, last_played) VALUES (?, 1, 1)",
+        [(f"/mnt/sd_0/Music/{n:04d}.flac",) for n in range(500)],
+    )  # bigger than the card's file
     con.commit()
     con.close()
+    real, calls = os.replace, []
 
-    def boom(*a, **k):
-        raise OSError("unplugged")
+    def unplugged(a, b):
+        calls.append(b)
+        if len(calls) == fail_at:
+            raise OSError("unplugged")
+        real(a, b)
 
-    monkeypatch.setattr(sonixos.os, "replace", boom)
+    monkeypatch.setattr(sonixos.os, "replace", unplugged)
     with pytest.raises(OSError):
         publish_databases(dev.mount, stage)
-    assert (d / "library.db").read_bytes() == old
     monkeypatch.undo()
-    assert publish_databases(dev.mount, stage) == [
-        "library.db"
-    ]  # the stray .new is simply overwritten
-    assert not (d / "library.db.new").exists()
+    if fail_at == 1:
+        assert (d / "library.db").read_bytes() == old
+    else:
+        assert not (d / "library.db").exists()
+        assert (stage_databases(dev.mount, tmp_path / "again") / "library.db").read_bytes() == old
+    # the stray .tmp is simply overwritten
+    assert publish_databases(dev.mount, stage) == ["library.db"]
+    assert not (d / "library.db.tmp").exists()
+    assert sonixos.damage_of(d / "library.db") is None
 
 
 def test_corrupt_staged_db_keeps_the_old_one(tmp_path):

@@ -284,7 +284,7 @@ async def test_stored_bad_mount_path_not_planned(env, tmp_path):
     assert r.status_code == 400 and "overlaps" in r.json()["message"]
 
 
-def test_protected_reason_and_mount_source(tmp_path):
+def test_protected_reason_and_mount_source(tmp_path, monkeypatch):
     from syncmusic.core.mount_path import mount_source, protected_reason
 
     home = Path.home().resolve()
@@ -294,7 +294,13 @@ def test_protected_reason_and_mount_source(tmp_path):
     assert "library" in protected_reason(tmp_path, [("library 'm'", lib)])
     assert "library" in protected_reason(lib / "sub", [("library 'm'", lib)])
     assert protected_reason(tmp_path / "flash", [("library 'm'", lib)]) is None
-    assert mount_source(Path("/")) is not None  # the root filesystem is a /dev mount
+    table = [  # made up: the root filesystem on a disk, /run on tmpfs (a container's root is an overlay)
+        mnt.MountEntry("8:2", "/", "/dev/sda2"),
+        mnt.MountEntry("0:25", "/run", "tmpfs"),
+    ]
+    monkeypatch.setattr(mnt, "mount_table", lambda: table)
+    assert mount_source(Path("/")) == "/dev/sda2"
+    assert mount_source(Path("/run/media")) is None  # not a /dev source
 
 
 async def test_plans_dropped_on_rule_and_path_change_and_eject(env, tmp_path):

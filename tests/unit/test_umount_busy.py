@@ -103,3 +103,14 @@ async def test_mount_undoes_itself_when_chown_fails(umount, monkeypatch, tmp_pat
     target = str(tmp_path / "dev1")
     assert [c[0] for c in calls][-3:] == ["chown", "umount", "rmdir"], calls
     assert calls[-1] == ["rmdir", target]
+
+
+async def test_a_missing_tool_is_a_blockdev_error(monkeypatch):
+    """No sudo (a container without it) or no tool: a clear error, not FileNotFoundError."""
+    monkeypatch.setattr(mnt, "_route", ["no-such-sudo-zorvex", "-n"])
+    with pytest.raises(
+        BlockdevError, match="no-such-sudo-zorvex is not installed: cannot run umount"
+    ):
+        await mnt.run_cmd(["umount", "/mnt/x"])
+    with pytest.raises(BlockdevError, match="no-such-tool-zorvex is not installed"):
+        await mnt.run_cmd(["no-such-tool-zorvex"], priv=False)

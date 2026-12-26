@@ -21,6 +21,11 @@ sudo apt install ffmpeg util-linux fdisk parted udev dosfstools exfatprogs e2fsp
 Mounting and formatting USB devices needs root. The service runs as root; if you run SyncMusic as a normal user,
 install it with `--user NAME` (below) so that user may call the small root helper `syncmusic-priv`.
 
+## Supported servers
+SyncMusic is tested with **Navidrome 0.64.2 to 0.66.0**. Other versions may work but are
+untested. After upgrading Navidrome itself see
+[After a Navidrome upgrade](06-troubleshooting.md#after-a-navidrome-upgrade).
+
 ## Single-file binary
 There are two flavours of the same program:
 
