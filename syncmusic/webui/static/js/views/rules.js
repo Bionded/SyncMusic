@@ -1,8 +1,9 @@
 // Device page tab Templates (route `rules`): a device
 // has templates only (its picks and removals live in its own template "<Device> - own"). The linked templates are
-// grouped by library; their order is the priority when space runs out (rank 1 wins; the rules of a template keep
-// their order), ↑ ↓ move one inside its group, × removes it (Undo). Add template opens an inline picker under the list. Mirror / Add
-// only, the device limit, and a Save / Discard bar (nothing is stored before Save); the live preview beside it.
+// grouped by library. A group's place is that library's priority when space runs out (move the group to put one
+// server above another; rank 1 wins). ↑ ↓ move one template inside its group, × removes it (Undo). Add template
+// opens an inline picker under the list. Mirror / Add only, the device limit, and a Save / Discard bar (nothing
+// is stored before Save); the live preview beside it.
 import { html, bytes, setHtml } from "../dom.js";
 import { t, addStrings } from "../i18n.js";
 import { helpTip } from "../help.js";
@@ -27,7 +28,7 @@ addStrings({
   "rules.others_done": "{n} template(s) imported and linked",
   "rules.others_update_done": "{name} updated from {from}",
   "rules.templates": "Templates on this device",
-  "rules.templates_help": "Each template pulls from its library. Higher in the list wins when space runs out.",
+  "rules.templates_help": "Each template pulls from its library. A library can be moved above another. Higher in the list wins when space runs out.",
   "rules.add": "Add template",
   "rules.none_title": "No templates yet",
   "rules.none_text": "Nothing will be written to this device. Add a template to start.",
@@ -47,6 +48,8 @@ addStrings({
   "rules.preview_title": "Live preview",
   "rules.up": "Move {name} up",
   "rules.down": "Move {name} down",
+  "rules.group_up": "Move {name} above the previous library",
+  "rules.group_down": "Move {name} below the next library",
   "rules.remove": "Remove {name}",
   "rules.removed": "{name} removed from {device}. Save to keep it.",
   "rules.added": "{name} added. Save to keep it.",
@@ -184,6 +187,31 @@ function grouped(ctx, ids) {
   return keys.flatMap((k) => ids.filter((id) => groupKey(tpl(id)) === k));
 }
 
+function groupOrder(ctx) {
+  const tpl = (id) => ctx.state.templates.find((x) => x.id === id);
+  return [...new Set(ctx.state.list.map((id) => groupKey(tpl(id))))];
+}
+
+// put library group `fromKey` where `toKey` is (the same drop rule as a row); the templates inside a group stay
+function placeGroup(ctx, fromKey, toKey) {
+  const tpl = (id) => ctx.state.templates.find((x) => x.id === id);
+  const keys = groupOrder(ctx);
+  const blocks = new Map(keys.map((k) => [k, ctx.state.list.filter((id) => groupKey(tpl(id)) === k)]));
+  moveKey(keys, fromKey, toKey);
+  ctx.state.list = keys.flatMap((k) => blocks.get(k));
+  redrawList(ctx);
+  return fromKey;
+}
+
+function shiftGroup(ctx, key, dir) {
+  const keys = groupOrder(ctx);
+  const i = keys.indexOf(key);
+  const to = keys[i + dir];
+  if (i < 0 || to === undefined) return false;
+  placeGroup(ctx, key, to);
+  return true;
+}
+
 function libraryOf(ctx, tp) {
   return tp.library_ids.length === 1 ? ctx.state.libraries.find((l) => l.id === tp.library_ids[0]) : null;
 }
@@ -209,12 +237,16 @@ function tplList(ctx) {
   const tpl = (id) => ctx.state.templates.find((x) => x.id === id);
   const keys = [...new Set(ids.map((id) => groupKey(tpl(id))))];
   let rank = 0;
-  return keys.map((k) => {
+  return keys.map((k, gi) => {
     const members = ids.filter((id) => groupKey(tpl(id)) === k);
     const lib = libraryOf(ctx, tpl(members[0]));
     const name = lib ? lib.name : k ? k.split(",").map((id) => ctx.state.libraries.find((l) => l.id === id)?.name || id).join(", ") : t("rules.all_libraries");
-    return html`<section class="dt-group" data-group="${k}"><div class="dt-ghead">${icon(lib?.type || "templates", { size: 15 })}<span>${name}</span>
-      <small data-group-size="${k}"></small></div>
+    return html`<section class="dt-group" data-group="${k}"><div class="dt-ghead">${grip(name)}${icon(lib?.type || "templates", { size: 15 })}<span>${name}</span>
+      <small data-group-size="${k}"></small>
+      <div class="dt-btns">
+        <button type="button" class="iconbtn" data-action="rulesMoveGroup" data-group="${k}" data-d="-1" aria-label="${t("rules.group_up", { name })}" ${gi === 0 ? "disabled" : ""}>${icon("up", { size: 16 })}</button>
+        <button type="button" class="iconbtn" data-action="rulesMoveGroup" data-group="${k}" data-d="1" aria-label="${t("rules.group_down", { name })}" ${gi === keys.length - 1 ? "disabled" : ""}>${icon("down", { size: 16 })}</button>
+      </div></div>
       ${members.map((id, i) => {
         const tp = tpl(id), kind = templateKind(ctx, tp);
         rank += 1;
@@ -331,7 +363,9 @@ export function rulesMounted(ctx, root) {
     timer = setTimeout(() => updatePreview(ctx, box), PREVIEW_DELAY_MS);
   };
   for (const type of ["input", "change", "click"]) box.addEventListener(type, later);
-  dragToReorder(ctx, box.querySelector("[data-tpl-list]"));
+  const list = box.querySelector("[data-tpl-list]");
+  dragToReorder(ctx, list);
+  dragGroups(ctx, list);
   wirePicker(ctx, box.querySelector("[data-pick-panel]"));
   updatePreview(ctx, box);
 }
@@ -343,6 +377,59 @@ function dragToReorder(ctx, list) {
     key: (r) => r.dataset.tplRow,
     group: (r) => r.closest("[data-group]")?.dataset.group,
     move: (a, b) => { moveKey(ctx.state.list, a, b); redrawList(ctx); },
+  });
+}
+
+// drag a library group by the grip on its heading onto another group (also Alt+↑ / Alt+↓)
+function dragGroups(ctx, list) {
+  if (!list || list.dataset.groupSortBound) return;
+  list.dataset.groupSortBound = "1";
+  let from = null, over = null, pointer = null;
+  const clear = () => {
+    from?.classList.remove("sort-dragging");
+    over?.classList.remove("sort-over");
+    from = over = pointer = null;
+    list.classList.remove("sorting");
+  };
+  const refocus = (k) => list.querySelector(`[data-group="${CSS.escape(k)}"] .dt-ghead [data-grip]`)?.focus();
+  list.addEventListener("pointerdown", (e) => {
+    const gripEl = e.target.closest(".dt-ghead [data-grip]");
+    const section = gripEl?.closest("[data-group]");
+    if (!section || !list.contains(section) || e.button > 0 || gripEl.disabled) return;
+    e.preventDefault(); // no text selection, no scrolling while dragging
+    from = section;
+    pointer = e.pointerId;
+    try { gripEl.setPointerCapture(e.pointerId); } catch { /* a synthetic or already ended pointer: moves still bubble */ }
+    section.classList.add("sort-dragging");
+    list.classList.add("sorting");
+  });
+  list.addEventListener("pointermove", (e) => {
+    if (!from || e.pointerId !== pointer) return;
+    const edge = 48;
+    if (e.clientY < edge) window.scrollBy(0, -16);
+    else if (e.clientY > window.innerHeight - edge) window.scrollBy(0, 16);
+    const section = document.elementFromPoint(e.clientX, e.clientY)?.closest("[data-group]");
+    const target = section && section !== from && list.contains(section) ? section : null;
+    if (target === over) return;
+    over?.classList.remove("sort-over");
+    over = target;
+    over?.classList.add("sort-over");
+  });
+  list.addEventListener("pointerup", (e) => {
+    if (!from || e.pointerId !== pointer) return;
+    const a = from.dataset.group, b = over?.dataset.group;
+    clear();
+    if (b != null) placeGroup(ctx, a, b);
+    refocus(a);
+  });
+  list.addEventListener("pointercancel", clear);
+  list.addEventListener("keydown", (e) => {
+    if (!e.altKey || (e.key !== "ArrowUp" && e.key !== "ArrowDown")) return;
+    const section = e.target.closest(".dt-ghead [data-grip]")?.closest("[data-group]");
+    if (!section || !list.contains(section)) return;
+    e.preventDefault();
+    const key = section.dataset.group;
+    if (shiftGroup(ctx, key, e.key === "ArrowUp" ? -1 : 1)) refocus(key);
   });
 }
 
@@ -494,6 +581,12 @@ export const rulesActions = {
     redrawList(ctx);
     const again = document.querySelector(`[data-rules] [data-tpl-row="${CSS.escape(id)}"] [data-d="${el.dataset.d}"]`);
     (again && !again.disabled ? again : document.querySelector(`[data-rules] [data-tpl-row="${CSS.escape(id)}"] [data-action="rulesMove"]:not(:disabled)`))?.focus();
+  },
+  rulesMoveGroup(el, ctx) {
+    const key = el.dataset.group;
+    if (!shiftGroup(ctx, key, Number(el.dataset.d))) return;
+    const again = document.querySelector(`[data-rules] [data-group="${CSS.escape(key)}"] [data-action="rulesMoveGroup"][data-d="${el.dataset.d}"]`);
+    (again && !again.disabled ? again : document.querySelector(`[data-rules] [data-group="${CSS.escape(key)}"] [data-action="rulesMoveGroup"]:not(:disabled)`))?.focus();
   },
   rulesRemove(el, ctx) {
     const before = [...ctx.state.list], id = el.dataset.id;

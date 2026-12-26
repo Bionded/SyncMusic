@@ -1228,7 +1228,9 @@ a.ptpl-item:hover { background: var(--s2); }
 .dt-group { display: flex; flex-direction: column; gap: 8px; margin-bottom: 14px; }
 .dt-ghead { display: flex; gap: 8px; align-items: center; padding: 0 4px; color: var(--tx3); }
 .dt-ghead span { flex: 1; min-width: 0; font-size: 12.5px; font-weight: 650; color: var(--tx2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.dt-ghead small { font-size: 12px; font-variant-numeric: tabular-nums; }
+.dt-ghead small { font-size: 12px; font-variant-numeric: tabular-nums; flex: none; }
+.dt-ghead .dt-btns { flex: none; }
+.dt-ghead .grip { margin-left: -2px; }
 .dt-row { display: flex; gap: 12px; align-items: center; padding: 12px 12px 12px 6px; border-radius: 12px; border: 1px solid var(--ln); background: var(--s1); }
 .dt-rank { width: 28px; flex: none; display: flex; flex-direction: column; align-items: center; gap: 2px; color: var(--tx3); }
 .dt-rank b { font-size: 11px; font-variant-numeric: tabular-nums; }
